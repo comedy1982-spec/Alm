@@ -13,7 +13,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import arch, assistant, changes, compliance, derive_ai, ops, rtm, reqif, schedule, sources, sup, testruns, workproducts
+from . import arch, assistant, changes, compliance, derive_ai, dynamic, ops, rtm, reqif, schedule, sources, sup, testruns, workproducts
 from .auth import COOKIE, ROLE_LABEL, ROLES, Auth, AuthError, is_loopback, rank
 from .audit import run_audit, suggest_links
 from .config import load_config
@@ -106,6 +106,7 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
     changes.init(repo)
     sources.init(repo)
     compliance.init(repo)
+    dynamic.init(repo)
     presence: dict = {}       # (username, tab) -> what that browser tab is looking at; kept in memory only
     plock = threading.Lock()
 
@@ -358,6 +359,14 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                             return self._send(200, {"candidates": testruns.candidates(repo, self.cfg, g("stage"), g("domain"), g("only", "all"), g("q"))})
                         if path.startswith("/api/tests/session/"):
                             sid = urllib.parse.unquote(path[len("/api/tests/session/"):])
+                            if sid.endswith("/report"):
+                                sid = sid[:-7]
+                                with tempfile.TemporaryDirectory() as td:
+                                    out = testruns.report_docx(repo, self.cfg, sid, Path(td) / "r.docx")
+                                    fn = urllib.parse.quote(f"Verification_Summary_{sid}.docx")
+                                    return self._send(200, out.read_bytes(),
+                                                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                      {"Content-Disposition": f"attachment; filename*=UTF-8''{fn}"})
                             if sid.endswith("/xlsx"):
                                 sid = sid[:-5]
                                 with tempfile.TemporaryDirectory() as td:
@@ -391,6 +400,10 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                     if f.exists():
                         return self._send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream")
                     return self._send(404, {"error": "not found"})
+                if path == "/api/dynamic":
+                    qs = urllib.parse.parse_qs(p.query)
+                    with LOCK:
+                        return self._send(200, dynamic.scenarios(repo, self.cfg, qs.get("canvas", [""])[0]))
                 if path == "/api/state":
                     with LOCK:
                         st = state_payload(repo, self.cfg)
@@ -610,6 +623,14 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                     if path == "/api/link/delete":
                         n = repo.remove_link(b["src"], b["role"], b["dst"]); repo.commit()
                         return self._send(200, {"removed": n})
+                    if path == "/api/link/review":
+                        pairs = [(x["src"], x["role"], x["dst"]) for x in b.get("links") or []]
+                        n = repo.review_links(pairs, user or "local", undo=bool(b.get("undo"))); repo.commit()
+                        return self._send(200, {"reviewed": n})
+                    if path == "/api/dynamic":
+                        return self._send(200, dynamic.save(repo, cfg, b, user or "local"))
+                    if path == "/api/dynamic/delete":
+                        return self._send(200, {"deleted": dynamic.delete(repo, b["id"])})
                     if path == "/api/link/clear-suspect":
                         n = repo.clear_suspect(b.get("src"), b.get("dst")); repo.commit()
                         return self._send(200, {"cleared": n})

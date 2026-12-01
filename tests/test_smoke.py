@@ -297,9 +297,15 @@ def test_work_product_tables():
         carried = [r for r in t["rows"] if r["values"]["asil"]]
         assert carried, "ASIL from the CRS table rows should reach SYS.2"
         # custom column: add, fill (no Suspect downstream), required -> counted as missing
-        col = W.add_column(repo, cfg, "SYS2", "릴리스", "enum", ["A", "B"], required=True, user="t")
+        col = W.add_column(repo, cfg, "SYS2", "검토 회차", "enum", ["A", "B"], required=True, user="t")
+        # PAM 4.0 analysis / structuring columns are built in: release list from the config, analysis not Suspect-relevant
+        cols = {c["key"]: c for c in t["columns"]}
+        assert cols["release"]["options"] == cfg["releases"] and cols["feasibility"]["required"] and cols["impact_analysis"]["required"]
+        assert t["missing_by_column"]["feasibility"] == len(t["rows"])
         row = next(r for r in t["rows"] if r["values"]["downstream"])
         W.set_cell(repo, cfg, row["id"], col["key"], "B", "t")
+        W.set_cell(repo, cfg, row["id"], "feasibility", "조건부 가능", "t"); W.set_cell(repo, cfg, row["id"], "release", "B-Sample", "t")
+        W.set_cell(repo, cfg, row["id"], "impact_analysis", "ESC 협조 인터페이스 타이밍에 영향", "t")
         assert not any(l["suspect"] for l in repo.links() if l["dst"] == row["id"])
         try:
             W.set_cell(repo, cfg, row["id"], col["key"], "Z", "t"); assert False
@@ -896,6 +902,85 @@ def test_traceability_matrix():
         assert wb["Matrix"].cell(3, 3).value == "●"
 
 
+def test_pam40_improvements():
+    """PAM 4.0: verification-measure selection + summary report, link consistency review, dynamic view, COM/RSK/VAL records."""
+    from ecualm import arch, dynamic as DY, sup as SP, testruns as T
+    from ecualm.stages import derive
+    from docx import Document
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td); write_default_config(root)
+        cfg, repo = load_config(root), Repo(root); T.init(repo); SP.init(repo)
+        assert next(s for s in cfg["stages"] if s["id"] == "SWE4")["name"] == "SW 유닛 검증" and "SOP" in cfg["releases"]
+        import_document(repo, cfg, SAMPLES / "CRS_eLSD_ECU_rev1.0.docx", doc="CRS", rev="1.0", mode="crs")
+        derive(repo, cfg, "SYS1", "SYS2"); derive(repo, cfg, "SYS2", "SWE1"); derive(repo, cfg, "SWE1", "SWE6")
+        eng = {"username": "kim", "name": "김", "role": "engineer"}
+        pm = {"username": "pm", "name": "PM", "role": "manager"}
+        # --- selection of verification measures + summary
+        s = T.create_session(repo, cfg, {"name": "B 회귀", "stage": "SWE6", "only": "never_run", "release": "B-Sample",
+                                         "selection_note": "CR-1 영향 범위"}, eng)
+        assert s["release"] == "B-Sample" and s["selection"] == "신규 기능" and s["selection_note"] == "CR-1 영향 범위"
+        tcs = [c["tc"] for c in s["cases"]]
+        T.record(repo, cfg, s["id"], {"tc": tcs[0], "status": "PASS"}, eng)
+        T.record(repo, cfg, s["id"], {"tc": tcs[1], "status": "FAIL", "actual": "x", "defect": "PR-1"}, eng)
+        s = T.update_session(repo, cfg, s["id"], {"action": "edit", "selection": T.SELECTIONS[1], "conclusion": "B-Sample 조건부 릴리스",
+                                                  "communicated": "고객 SQA, PM"}, eng)
+        assert s["selection"] == T.SELECTIONS[1] and s["conclusion"].startswith("B-Sample")
+        cov = T.coverage(repo, cfg, s)
+        assert cov["target"].startswith("SWE.1") and cov["covered"] >= 2 and cov["passed"] >= 1 and len(cov["failed"]) >= 1
+        txt = lambda p: "\n".join([x.text for x in Document(p).paragraphs] + [c.text for t in Document(p).tables for r in t.rows for c in r.cells])
+        rep = txt(T.report_docx(repo, cfg, s["id"], root / "r.docx"))
+        assert "검증 요약 보고서" in rep and "B-Sample 조건부 릴리스" in rep and "고객 SQA, PM" in rep and T.SELECTIONS[1] in rep and tcs[1] in rep
+        # --- consistency review of links
+        ls = [l for l in repo.links() if l["role"] == "derives" and l["state"] == "confirmed"][:3]
+        assert all(not l["reviewed_at"] for l in ls)
+        for i in {x for l in ls[:2] for x in (l["src"], l["dst"])}:
+            repo.con.execute("UPDATE items SET status='approved' WHERE id=?", (i,))
+        repo.commit()
+        f = [x for x in run_audit(repo, cfg)["findings"] if x["rule"] == "link_not_reviewed"]
+        assert f and all(x["sev"] == "warn" for x in f)
+        assert repo.review_links([(l["src"], l["role"], l["dst"]) for l in ls[:2]], "kim") == 2; repo.commit()
+        got = {(l["src"], l["dst"]): l for l in repo.links()}
+        assert got[(ls[0]["src"], ls[0]["dst"])]["reviewed_by"] == "kim" and got[(ls[0]["src"], ls[0]["dst"])]["reviewed_at"]
+        assert not [x for x in run_audit(repo, cfg)["findings"] if x["rule"] == "link_not_reviewed"]
+        up = repo.get(ls[0]["dst"])                                   # the upstream item changes -> the review no longer holds
+        from ecualm import ops
+        ops.edit_item(repo, cfg, up["id"], text=up["text"] + " (변경)")
+        repo.commit()
+        l0 = next(l for l in repo.links() if l["src"] == ls[0]["src"] and l["dst"] == ls[0]["dst"])
+        assert l0["suspect"] and not l0["reviewed_at"] and l0["reviewed_by"] == ""
+        assert repo.review_links([(ls[1]["src"], ls[1]["role"], ls[1]["dst"])], "kim", undo=True) == 1
+        # --- dynamic view
+        arch.load_sample(repo, cfg)
+        assert any(x["rule"] == "no_dynamic_view" for x in run_audit(repo, cfg)["findings"])
+        D = DY.scenarios(repo, cfg, "HWE2")
+        b = D["blocks"]; assert len(b) >= 2
+        req = repo.items(type_="SYS2")[0]
+        sc = DY.save(repo, cfg, {"canvas": "HWE2", "title": "정상 기동", "reqs": req["id"],
+                                 "script": f"# 기동\n{b[0]['name']} -> {b[1]['id']}: 전원 인가 [t < 50 ms]\n{b[1]['id']} -> {b[1]['id']}: 자기 진단\n{b[1]['name']} -> Tester: 상태 응답\n그냥 메모"}, "kim")
+        P = sc["parsed"]
+        assert sc["id"] == "DYN-001" and len(P["steps"]) == 3 and P["steps"][0]["extra"] == "t < 50 ms" and P["steps"][0]["to"] == b[1]["id"]
+        assert P["unknown"] == ["Tester"] and len(P["participants"]) == 3 and P["notes"][0]["text"] == "그냥 메모" and sc["reqs"] == [req["id"]]
+        st = DY.save(repo, cfg, {"canvas": "HWE2", "kind": "state", "title": "모드", "script": "Standby -> Active: IGN on [자기 진단 OK]\nActive -> SafeState: 고장 검출"}, "kim")
+        assert st["parsed"]["unknown"] == [] and st["parsed"]["steps"][1]["to"] == "SafeState"
+        fs = run_audit(repo, cfg)["findings"]
+        assert not any(x["rule"] == "no_dynamic_view" and "HWE.2" in x["msg"] for x in fs)
+        assert any(x["rule"] == "dynamic_unknown_element" for x in fs) and any(x["rule"] == "dynamic_no_requirement" and x["item"] == st["id"] for x in fs)
+        try:
+            DY.save(repo, cfg, {"canvas": "HWE2", "title": "x", "reqs": "NOPE-1"}, "kim"); assert False
+        except ValueError:
+            pass
+        sc2 = DY.save(repo, cfg, {"id": sc["id"], "title": "정상 기동 v2", "script": sc["script"], "reqs": [req["id"]]}, "pm")
+        assert sc2["title"] == "정상 기동 v2" and sc2["updated_by"] == "pm" and DY.delete(repo, st["id"]) == 1
+        assert len(DY.scenarios(repo, cfg, "HWE2")["scenarios"]) == 1 and len(DY.scenarios(repo, cfg, "HWE2")["unused"]) == len(b) - 2
+        # --- records: communication, risk, validation, analysis, strategy
+        for k in ("COM", "RSK", "AA", "STR", "VAL"):
+            assert k in SP.KINDS
+        r = SP.create(repo, cfg, "RSK", {"title": "MCU 공급 지연", "fields": {"description": "공급 지연으로 B-Sample 일정 지연", "category": "공급사", "probability": "4", "impact": "5"}}, pm)
+        assert any(x["rule"] == "risk_unmitigated" and x["item"] == r["id"] for x in run_audit(repo, cfg)["findings"])
+        c = SP.create(repo, cfg, "COM", {"title": "SYS.2 전달", "fields": {"subject_type": "요구사항 명세", "reference": "SYS2", "recipients": "고객", "method": "회의"}}, eng)
+        assert c["kind"] == "COM" and c["status"] == "sent"
+
+
 if __name__ == "__main__":
     test_assistant_local_and_llm()
     test_revision_flow()
@@ -916,4 +1001,5 @@ if __name__ == "__main__":
     test_pdf_to_word()
     test_sys2_derivation_ai_mode()
     test_traceability_matrix()
+    test_pam40_improvements()
     print("OK")

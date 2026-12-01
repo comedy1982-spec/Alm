@@ -76,6 +76,10 @@ class Repo:
         self.con = sqlite3.connect(self.dir / "alm.db", check_same_thread=False)
         self.con.row_factory = sqlite3.Row
         self.con.executescript(SCHEMA)
+        have = {r[1] for r in self.con.execute("PRAGMA table_info(links)")}
+        for col in ("reviewed_by TEXT NOT NULL DEFAULT ''", "reviewed_at REAL"):      # consistency review of a link
+            if col.split()[0] not in have:
+                self.con.execute(f"ALTER TABLE links ADD COLUMN {col}")
         self.con.commit()
 
     # ---------------- items ----------------
@@ -160,7 +164,7 @@ class Repo:
             self._hist(item_id, version, new["text"], new["attrs"], new["status"], change, import_id, by)
             if mark_suspect:
                 # Everything that depends on this item must be re-reviewed
-                self.con.execute("UPDATE links SET suspect=1 WHERE dst=?", (item_id,))
+                self.con.execute("UPDATE links SET suspect=1, reviewed_by='', reviewed_at=NULL WHERE dst=?", (item_id,))
         return new
 
     def _hist(self, item_id, version, text, attrs, status, change, import_id, by):
@@ -192,6 +196,14 @@ class Repo:
         else:
             rows = self.con.execute("SELECT * FROM links").fetchall()
         return [dict(r) for r in rows]
+
+    def review_links(self, pairs: list, by: str, undo: bool = False) -> int:
+        """Record that someone checked a link's two ends for consistency (content, not just existence)."""
+        n = 0
+        for src, role, dst in pairs:
+            n += self.con.execute("UPDATE links SET reviewed_by=?, reviewed_at=? WHERE src=? AND role=? AND dst=? AND state='confirmed'",
+                                  ("" if undo else by, None if undo else time.time(), src, role, dst)).rowcount
+        return n
 
     def clear_suspect(self, src: str | None = None, dst: str | None = None) -> int:
         q, a = "UPDATE links SET suspect=0 WHERE 1=1", []

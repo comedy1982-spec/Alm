@@ -161,6 +161,88 @@ KINDS = {
         ],
         "guards": {}, "create_role": "manager",
     },
+    # ---- PAM 4.0: evidence the engineering processes ask for besides the work products themselves ----
+    "COM": {
+        "label": "전달·합의 기록", "process": "의사소통", "title": "합의된 산출물 전달 (13-52 의사소통 증거)",
+        "statuses": {"sent": "전달", "acknowledged": "수신 확인", "agreed": "합의"}, "terminal": ["agreed"],
+        "flow": {"sent": ["acknowledged", "agreed"], "acknowledged": ["agreed", "sent"], "agreed": ["sent"]},
+        "item_roles": {"subject": "전달한 항목"},
+        "fields": [
+            F("subject_type", "전달 대상", "enum", True, ["베이스라인", "요구사항 명세", "아키텍처·설계", "검증 결과 요약", "컴플라이언스 회신", "릴리스", "변경 통지"]),
+            F("reference", "식별자", "text", True, help_="베이스라인 이름 · 단계(SYS2 …) · 세션(TS-001) · 문서 개정"),
+            F("recipients", "수신자", "long", True, help_="이름·역할·조직 (고객, 시험팀, HW/SW 담당 …)"),
+            F("method", "전달 방법", "enum", True, ["회의", "이메일", "포털·공유 폴더", "ReqIF·파일 전달", "검토 회의록"]),
+            F("content", "전달 내용 요약", "long"),
+            F("response", "수신자 회신·합의 내용", "long", group="합의"), F("minutes", "회의록·증빙 위치", "text", group="합의"),
+        ],
+        "guards": {"agreed": ["response"]}, "create_role": "engineer",
+    },
+    "RSK": {
+        "label": "리스크", "process": "MAN.5", "title": "리스크 관리",
+        "statuses": {"identified": "식별", "analyzed": "분석", "mitigating": "완화 중", "accepted": "수용", "closed": "종결"},
+        "terminal": ["accepted", "closed"],
+        "flow": {"identified": ["analyzed", "closed"], "analyzed": ["mitigating", "accepted", "closed"],
+                 "mitigating": ["closed", "accepted", "analyzed"], "accepted": ["analyzed"], "closed": ["analyzed"]},
+        "manager_to": ["accepted"],
+        "item_roles": {"affects": "영향받는 항목"},
+        "fields": [
+            F("description", "리스크 기술", "long", True, help_="원인 — 사건 — 결과 형태로"),
+            F("category", "분류", "enum", True, ["기술", "일정", "자원", "공급사", "안전", "품질", "고객"]),
+            F("probability", "발생 가능성 (1~5)", "enum", True, ["1", "2", "3", "4", "5"]),
+            F("impact", "영향도 (1~5)", "enum", True, ["1", "2", "3", "4", "5"]),
+            F("trigger", "징후·모니터링 지표", "text", group="분석"),
+            F("mitigation", "완화 조치", "long", group="대응"), F("contingency", "비상 계획", "long", group="대응"),
+            F("acceptance", "수용 근거", "long", group="대응"),
+        ],
+        "guards": {"mitigating": ["mitigation"], "accepted": ["acceptance"], "closed": ["mitigation"]}, "create_role": "engineer",
+    },
+    "AA": {
+        "label": "아키텍처 분석", "process": "SYS.3·SWE.2·HWE.2", "title": "아키텍처 분석 기록",
+        "statuses": {"planned": "계획", "done": "완료"}, "terminal": ["done"],
+        "flow": {"planned": ["done"], "done": ["planned"]},
+        "item_roles": {"analyzed": "분석한 요소·인터페이스"},
+        "fields": [
+            F("stage", "대상", "enum", True, ["SYS.3 시스템 아키텍처", "SWE.2 SW 아키텍처", "HWE.2 HW 아키텍처"]),
+            F("criteria", "분석 기준", "enum", True, ["자원 사용량 (CPU·메모리·스택)", "타이밍·응답 시간", "인터페이스 정합성", "안전 (FMEA·FTA·DFA)",
+                                                   "보안 (TARA)", "신뢰성·수명", "제조·시험 용이성", "대안 비교"]),
+            F("method", "분석 방법", "text", True, help_="계산·시뮬레이션·측정·리뷰 등과 사용한 도구"),
+            F("result", "분석 결과", "long", group="결과"),
+            F("conclusion", "결론", "enum", False, ["적합", "조건부 적합", "부적합 — 설계 변경 필요"], group="결과"),
+            F("evidence", "근거 자료 위치", "text", group="결과"),
+        ],
+        "guards": {"done": ["result", "conclusion"]}, "create_role": "engineer",
+    },
+    "STR": {
+        "label": "프로세스 전략", "process": "GP 2.1", "title": "프로세스 수행 관리 (목표·전략·책임)",
+        "statuses": {"draft": "초안", "approved": "승인"}, "terminal": ["approved"],
+        "flow": {"draft": ["approved"], "approved": ["draft"]}, "manager_to": ["approved"],
+        "item_roles": {},
+        "fields": [
+            F("process", "프로세스", "text", True, help_="예: SWE.6, SYS.5, SUP.8"),
+            F("objective", "수행 목표", "long", True, help_="일정·범위·품질 목표 (예: B-Sample 까지 SWE.1 100% 커버)"),
+            F("strategy", "전략", "long", True, help_="방법·환경·진입/종료 기준·회귀 범위·독립성 등"),
+            F("responsible", "책임·권한", "text", True),
+            F("resources", "자원·도구", "text"),
+            F("review_criteria", "산출물 검토·승인 기준", "long", help_="누가 무엇을 기준으로 검토·승인하는지 (GP 2.2)"),
+        ],
+        "guards": {}, "create_role": "manager",
+    },
+    "VAL": {
+        "label": "밸리데이션 수단", "process": "VAL.1", "title": "밸리데이션",
+        "statuses": {"specified": "명세", "selected": "선택", "performed": "수행", "closed": "종결"}, "terminal": ["closed"],
+        "flow": {"specified": ["selected"], "selected": ["performed", "specified"], "performed": ["closed", "selected"], "closed": ["selected"]},
+        "item_roles": {"validates": "확인 대상 (고객·이해관계자 요구사항)"},
+        "fields": [
+            F("measure", "밸리데이션 수단", "long", True, help_="최종 사용 환경에서 의도한 용도를 충족하는지 확인하는 방법 (실차 평가, 사용자 평가 …)"),
+            F("environment", "환경·조건", "text", True),
+            F("pass_criteria", "합격 기준", "long", True),
+            F("release", "대상 릴리스", "text"),
+            F("result", "결과", "enum", False, ["PASS", "FAIL", "조건부"], group="결과"),
+            F("result_note", "결과 요약·편차", "long", group="결과"),
+            F("communicated", "결과 전달 대상", "text", group="결과"),
+        ],
+        "guards": {"performed": ["result"], "closed": ["result", "result_note"]}, "create_role": "engineer",
+    },
 }
 
 
@@ -926,6 +1008,19 @@ def audit_findings(repo, cfg) -> list[dict]:
                         "related": [x["id"] for x in r["items"]]})
         if r["kind"] == "CR" and r["status"] in ("approved", "implementing", "verifying") and not r["fields"].get("impact"):
             out.append({"sev": "error", "rule": "cr_without_impact", "item": r["id"], "msg": "영향 분석 없이 승인된 변경 요청", "related": []})
+        if r["kind"] == "RSK":
+            try:
+                score = int(r["fields"].get("probability") or 0) * int(r["fields"].get("impact") or 0)
+            except ValueError:
+                score = 0
+            if score >= 15 and not r["fields"].get("mitigation"):
+                out.append({"sev": "warn", "rule": "risk_unmitigated", "item": r["id"],
+                            "msg": f"고위험 리스크(점수 {score})에 완화 조치 없음: {r['title']}", "related": [x["id"] for x in r["items"]]})
+    recs = list_records(repo)
+    bls = repo.baselines()
+    if bls and not any(r["kind"] == "COM" for r in recs):
+        out.append({"sev": "info", "rule": "not_communicated", "item": "",
+                    "msg": f"베이스라인 {len(bls)}개가 있지만 전달·합의 기록이 없습니다 (합의된 산출물을 관련자에게 전달한 증빙)", "related": []})
     return out
 
 

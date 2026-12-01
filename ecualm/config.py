@@ -93,12 +93,12 @@ DEFAULT_CONFIG: dict = {
         {"id": "SWE1", "aspice": "SWE.1", "name": "SW 요구사항",         "short": "SWRS", "types": ["SWE1"],          "next": ["SWE2", "SWE6"],         "side": "spec"},
         {"id": "SWE2", "aspice": "SWE.2", "name": "SW 아키텍처",         "short": "SWAD", "types": ["SWE2"],          "next": ["SWE3", "SWE5"],         "side": "spec", "canvas": "SWE2"},
         {"id": "SWE3", "aspice": "SWE.3", "name": "SW 상세설계",         "short": "SWDD", "types": ["SWE3"],          "next": ["SWE4"],                 "side": "spec"},
-        {"id": "SWE4", "aspice": "SWE.4", "name": "유닛 검증",           "short": "UT",   "types": ["SWE4_TC"],       "next": [],                       "side": "verify", "verifies": "SWE3"},
-        {"id": "SWE5", "aspice": "SWE.5", "name": "SW 통합 검증",        "short": "IT",   "types": ["SWE5_TC"],       "next": [],                       "side": "verify", "verifies": "SWE2"},
+        {"id": "SWE4", "aspice": "SWE.4", "name": "SW 유닛 검증",        "short": "UT",   "types": ["SWE4_TC"],       "next": [],                       "side": "verify", "verifies": "SWE3"},
+        {"id": "SWE5", "aspice": "SWE.5", "name": "SW 컴포넌트·통합 검증","short": "IT",   "types": ["SWE5_TC"],       "next": [],                       "side": "verify", "verifies": "SWE2"},
         {"id": "SWE6", "aspice": "SWE.6", "name": "SW 검증",             "short": "SWT",  "types": ["SWE6_TC"],       "next": [],                       "side": "verify", "verifies": "SWE1"},
-        {"id": "HWE3", "aspice": "HWE.3", "name": "HW 설계 검증",        "short": "HWDV", "types": ["HWE3_TC"],       "next": [],                       "side": "verify", "verifies": "HWE2"},
-        {"id": "HWE4", "aspice": "HWE.4", "name": "HW 적격성 시험",      "short": "HWQT", "types": ["HWE4_TC"],       "next": [],                       "side": "verify", "verifies": "HWE1"},
-        {"id": "SYS4", "aspice": "SYS.4", "name": "시스템 통합 검증",    "short": "SIT",  "types": ["SYS4_TC"],       "next": [],                       "side": "verify", "verifies": "SYS3"},
+        {"id": "HWE3", "aspice": "HWE.3", "name": "HW 설계 대비 검증",   "short": "HWDV", "types": ["HWE3_TC"],       "next": [],                       "side": "verify", "verifies": "HWE2"},
+        {"id": "HWE4", "aspice": "HWE.4", "name": "HW 요구사항 대비 검증","short": "HWQT", "types": ["HWE4_TC"],       "next": [],                       "side": "verify", "verifies": "HWE1"},
+        {"id": "SYS4", "aspice": "SYS.4", "name": "시스템 통합·통합 검증","short": "SIT",  "types": ["SYS4_TC"],       "next": [],                       "side": "verify", "verifies": "SYS3"},
         {"id": "SYS5", "aspice": "SYS.5", "name": "시스템 검증",         "short": "SYT",  "types": ["SYS5_TC"],       "next": [],                       "side": "verify", "verifies": "SYS2"},
     ],
     # Section names used when a stage document is laid out by domain (PAM 4.0 structure)
@@ -115,16 +115,19 @@ DEFAULT_CONFIG: dict = {
     "level_section_hints": {"SYS2": ["시스템 요구사항", "system requirement", "하드웨어 요구사항", "기구", "환경"],
                             "SWE1": ["소프트웨어 요구사항", "software requirement", "SW 요구사항"]},
     # SYS.3 system elements a SYS.2 requirement of a domain is allocated to (derive SYS2 → SYS3)
+    # Product-neutral names; set your own element names per project in alm.json ("sys3_allocation").
     "sys3_allocation": {
-        "PWR":  ["전원 IC (PMIC) 및 전원 회로", "TC364 MCU"],
-        "MOT":  ["BLDC 모터 및 위치 센서", "게이트 드라이버 IC", "TC364 MCU"],
-        "COM":  ["CAN 트랜시버", "TC364 MCU"],
-        "DIAG": ["TC364 MCU"],
-        "SAFE": ["TC364 MCU", "과전류 하드웨어 차단 경로 (Shut-off Path)"],
+        "PWR":  ["전원 회로 (PMIC)", "제어기 MCU"],
+        "MOT":  ["액추에이터 및 센서", "구동 드라이버", "제어기 MCU"],
+        "COM":  ["통신 트랜시버", "제어기 MCU"],
+        "DIAG": ["제어기 MCU"],
+        "SAFE": ["제어기 MCU", "하드웨어 안전 차단 경로 (Shut-off Path)"],
         "ENV":  ["PCB 및 하우징"],
         "MECH": ["기구부 및 커넥터"],
-        "GEN":  ["TC364 MCU"],
+        "GEN":  ["제어기 MCU"],
     },
+    # Releases a requirement can be assigned to (SYS.2 / SWE.1 / HWE.1: prioritise per release)
+    "releases": ["A-Sample", "B-Sample", "C-Sample", "SOP"],
     # SYS.2 domains whose requirements are refined into HW requirements (derive SYS2 → HWE1).
     # A requirement also qualifies when it contains one of hwe1_keywords. MECH/MFG stay at SYS.2.
     "hwe1_domains": ["PWR", "SAFE", "ENV", "HSI"],
@@ -212,6 +215,9 @@ _LIST_KEYS = {"stages": lambda e: e["id"], "link_rules": lambda e: (e["src"], e[
               "coverage_rules": lambda e: (e["type"], e["direction"], e["role"], tuple(e["types"]))}
 
 
+_OLD_NAMES = {"SWE4": "유닛 검증", "SWE5": "SW 통합 검증", "HWE3": "HW 설계 검증", "HWE4": "HW 적격성 시험", "SYS4": "시스템 통합 검증"}
+
+
 def load_config(root: Path) -> dict:
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["_root"] = str(root)
@@ -238,6 +244,9 @@ def load_config(root: Path) -> dict:
                 cfg[k] = merged
             else:
                 cfg[k] = v
+    for st in cfg["stages"]:          # stage names of earlier versions -> PAM 4.0 wording (a name the project chose is kept)
+        if _OLD_NAMES.get(st["id"]) == st.get("name"):
+            st["name"] = next(d["name"] for d in DEFAULT_CONFIG["stages"] if d["id"] == st["id"])
     return cfg
 
 

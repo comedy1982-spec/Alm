@@ -80,8 +80,18 @@ class TestError(ValueError):
     pass
 
 
+SELECTIONS = ["전체 (모든 검증 수단)", "회귀 — 변경 영향 범위", "재검증 — 실패·미통과", "신규 기능", "리스크 기반 선별", "릴리스 인수 기준"]
+# TC filter used when the session was created -> the selection it stands for
+_ONLY_SEL = {"all": SELECTIONS[0], "stale": SELECTIONS[1], "not_passed": SELECTIONS[2], "failed": SELECTIONS[2], "never_run": SELECTIONS[3]}
+EXTRA = ("release", "selection", "selection_note", "conclusion", "communicated")
+
+
 def init(repo):
     repo.con.executescript(SCHEMA)
+    have = {r[1] for r in repo.con.execute("PRAGMA table_info(test_sessions)")}
+    for col in EXTRA:      # PAM 4.0: which measures were selected for which release and why; summary and who got it
+        if col not in have:
+            repo.con.execute(f"ALTER TABLE test_sessions ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
     repo.con.commit()
 
 
@@ -170,6 +180,9 @@ def create_session(repo, cfg, b: dict, user: dict) -> dict:
                      (sid, name, stage, b.get("build", "").strip(), b.get("sample", "").strip(), b.get("environment", "").strip(),
                       b.get("description", "").strip(), b.get("planned_start", ""), b.get("planned_end", ""), "planned",
                       (b.get("owner") or user["username"]).strip(), now, user["username"]))
+    sel = (b.get("selection") or "").strip() or _ONLY_SEL.get(b.get("only", "all") if b.get("tcs") is None else "", "")
+    repo.con.execute("UPDATE test_sessions SET release=?, selection=?, selection_note=? WHERE id=?",
+                     ((b.get("release") or "").strip(), sel, (b.get("selection_note") or "").strip(), sid))
     for k, tc in enumerate(ids):
         repo.con.execute("INSERT INTO session_cases(session,tc,ord,assignee) VALUES(?,?,?,?)", (sid, tc, k, b.get("assignee", "")))
     repo.con.commit()
@@ -198,7 +211,7 @@ def update_session(repo, cfg, sid: str, b: dict, user: dict) -> dict:
         repo.con.execute("UPDATE test_sessions SET status='in_progress', closed=NULL, closed_by='', verdict='' WHERE id=?", (sid,))
     elif action == "edit":
         fields = {k: str(b[k]).strip() for k in ("name", "build", "sample", "environment", "description", "planned_start",
-                                                  "planned_end", "owner") if k in b}
+                                                  "planned_end", "owner") + EXTRA if k in b}
         if fields:
             repo.con.execute(f"UPDATE test_sessions SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?", (*fields.values(), sid))
     elif action == "add_cases":
@@ -497,7 +510,9 @@ def export_xlsx(repo, cfg, sid: str, out: Path) -> Path:
             ("종료", time.strftime("%Y-%m-%d %H:%M", time.localtime(s["closed"])) if s["closed"] else "-"),
             ("상태", SESSION_STATES.get(s["status"], s["status"])), ("판정", s["verdict"] or "-"),
             ("TC", c["total"]), ("PASS", c["PASS"]), ("FAIL", c["FAIL"]), ("BLOCKED", c["BLOCKED"]), ("미실행", c["NOT_RUN"]),
-            ("해당 없음", c["N_A"]), ("합격률", f"{c['pass_rate']}%" if c["pass_rate"] is not None else "-"), ("설명", s["description"])]
+            ("해당 없음", c["N_A"]), ("합격률", f"{c['pass_rate']}%" if c["pass_rate"] is not None else "-"), ("설명", s["description"]),
+            ("대상 릴리스", s["release"]), ("검증 수단 선택 기준", s["selection"]), ("선택 근거·회귀 범위", s["selection_note"]),
+            ("결과 요약·결론", s["conclusion"]), ("결과 전달 대상", s["communicated"])]
     for i, (k, v) in enumerate(info, 3):
         ws.cell(i, 1, k).font = Font(bold=True); ws.cell(i, 2, v)
     ws.column_dimensions["A"].width = 16; ws.column_dimensions["B"].width = 60
@@ -529,4 +544,76 @@ def export_xlsx(repo, cfg, sid: str, out: Path) -> Path:
     for j, w in enumerate([20, 36, 10, 66, 30, 12, 16], 1):
         es.column_dimensions[chr(64 + j)].width = w
     wb.save(out)
+    return out
+
+
+def coverage(repo, cfg, s: dict) -> dict:
+    """What the session's verification measures cover of the stage they verify."""
+    st = next((x for x in cfg["stages"] if x["id"] == s["stage"]), None)
+    target = next((x for x in cfg["stages"] if x["id"] == (st or {}).get("verifies")), None)
+    if not target:
+        return {"target": "", "total": 0, "covered": 0, "passed": 0, "failed": [], "uncovered": []}
+    tg = [i for i in repo.items() if i["type"] in target["types"]]
+    res: dict = {}
+    for c in s["cases"]:
+        for t in c["verifies"]:
+            res.setdefault(t, []).append(c["status"])
+    return {"target": f"{target['aspice']} {target['name']}", "total": len(tg),
+            "covered": sum(1 for i in tg if i["id"] in res),
+            "passed": sum(1 for i in tg if res.get(i["id"]) and all(x == "PASS" for x in res[i["id"]])),
+            "failed": [i["id"] for i in tg if "FAIL" in res.get(i["id"], [])],
+            "uncovered": [i["id"] for i in tg if i["id"] not in res]}
+
+
+def report_docx(repo, cfg, sid: str, out: Path) -> Path:
+    """Verification summary report (PAM 4.0: summarise the results and communicate them)."""
+    from docx import Document
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+    s = session(repo, cfg, sid)
+    cov = coverage(repo, cfg, s)
+    c = s["counts"]
+    d = Document()
+    for name in ("Normal", "Heading 1", "Heading 2", "Title"):
+        d.styles[name].font.name = "Malgun Gothic"
+        d.styles[name].element.rPr.rFonts.set(qn("w:eastAsia"), "Malgun Gothic")
+    d.styles["Normal"].font.size = Pt(10)
+    d.add_heading(f"검증 요약 보고서 — {s['id']} {s['name']}", 0)
+    tm = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else "-"
+
+    def table(rows):
+        t = d.add_table(rows=len(rows), cols=2); t.style = "Table Grid"
+        for i, (k, v) in enumerate(rows):
+            t.cell(i, 0).text = k; t.cell(i, 1).text = str(v if v not in ("", None) else "-")
+            for r in t.cell(i, 0).paragraphs[0].runs:
+                r.bold = True
+    d.add_heading("1 검증 범위", 1)
+    table([("프로젝트", cfg.get("project", "")), ("검증 프로세스", s["stage_name"]), ("대상 릴리스", s["release"]), ("빌드 / SW 버전", s["build"]),
+           ("HW 샘플", s["sample"]), ("검증 환경", s["environment"]), ("담당", s["owner"]),
+           ("기간", f"{tm(s['started'])} ~ {tm(s['closed'])}"), ("상태 · 판정", f"{SESSION_STATES.get(s['status'], s['status'])} · {s['verdict'] or '-'}")])
+    d.add_heading("2 검증 수단의 선택", 1)
+    table([("선택 기준", s["selection"]), ("선택 근거 · 회귀 범위", s["selection_note"]), ("선택된 검증 수단", f"{c['total']}건"), ("목적", s["description"])])
+    d.add_heading("3 결과", 1)
+    table([("PASS", c["PASS"]), ("FAIL", c["FAIL"]), ("BLOCKED", c["BLOCKED"]), ("미실행", c["NOT_RUN"]), ("해당 없음", c["N_A"]),
+           ("합격률 (실행 기준)", f"{c['pass_rate']}%" if c["pass_rate"] is not None else "-")])
+    if cov["target"]:
+        d.add_heading(f"4 검증 대상 커버리지 — {cov['target']}", 1)
+        table([("대상 항목", cov["total"]), ("이 세션이 다룬 항목", f"{cov['covered']} ({round(cov['covered'] * 100 / cov['total']) if cov['total'] else 0}%)"),
+               ("모든 검증 수단 PASS", cov["passed"]), ("FAIL 이 있는 항목", ", ".join(cov["failed"][:40]) or "없음"),
+               ("이 세션에서 다루지 않은 항목", f"{len(cov['uncovered'])}건" + (": " + ", ".join(cov["uncovered"][:30]) + (" …" if len(cov["uncovered"]) > 30 else "") if cov["uncovered"] else ""))])
+    bad = [r for r in s["cases"] if r["status"] in ("FAIL", "BLOCKED")]
+    d.add_heading("5 실패 · 차단 항목", 1)
+    if bad:
+        t = d.add_table(rows=1, cols=5); t.style = "Table Grid"
+        for j, h in enumerate(["검증 수단", "결과", "검증 대상", "실제 결과", "문제 기록"]):
+            t.rows[0].cells[j].text = h
+        for r in bad:
+            row = t.add_row().cells
+            for j, v in enumerate([f"{r['tc']} {r['title']}", r["status"], ", ".join(r["verifies"]), r["actual"], r["defect"]]):
+                row[j].text = str(v or "-")
+    else:
+        d.add_paragraph("없음")
+    d.add_heading("6 결론 및 전달", 1)
+    table([("결과 요약 · 결론", s["conclusion"]), ("전달 대상", s["communicated"]), ("작성", f"{s['closed_by'] or s['owner']} · {time.strftime('%Y-%m-%d')}")])
+    d.save(out)
     return out

@@ -145,6 +145,23 @@ def run_audit(repo: Repo, cfg: dict) -> dict:
     for f in sup_findings(repo, cfg):      # SUP.9 / SUP.10 records: overdue, open safety problems, CR without impact
         add(f["sev"], f["rule"], f["item"], f["msg"], f["related"])
 
+    from .dynamic import audit_findings as dyn_findings
+    for f in dyn_findings(repo, cfg):      # architecture without a dynamic view
+        add(f["sev"], f["rule"], f["item"], f["msg"], f["related"])
+
+    # Consistency is more than a link existing: someone has to have compared the two ends.
+    # Reported once per stage pair, and only where both ends are already approved.
+    pend = defaultdict(list)
+    for l in links:
+        s_, d_ = active.get(l["src"]), active.get(l["dst"])
+        if (s_ and d_ and l["state"] == "confirmed" and l["role"] != "refers" and not l.get("reviewed_at")
+                and s_["status"] == "approved" and d_["status"] == "approved"):
+            pend[(s_["type"], l["role"], d_["type"])].append(l)
+    for (a_, role, b_), ls in sorted(pend.items()):
+        add("warn", "link_not_reviewed", ls[0]["src"],
+            f"{a_} -{role}-> {b_}: 양쪽이 승인됐지만 일관성 검토 기록이 없는 링크 {len(ls)}건 (추적 탭에서 검토 완료 처리)",
+            [x["src"] for x in ls[1:20]])
+
     status_count = defaultdict(lambda: defaultdict(int))
     for i in active.values():
         status_count[i["type"]][i["status"]] += 1

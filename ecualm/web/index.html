@@ -318,6 +318,18 @@ body.win header .strip,body.win #btnImport,body.win #btnXlsx,body.win #btnAudit,
 .dgrid>.pnl{min-width:0}
 .dgrid .wide{grid-column:1/-1}
 @media (max-width:900px){.dgrid{grid-template-columns:1fr}}
+.dynwrap{overflow-x:auto}
+svg.dyn{display:block;max-width:none}
+svg.dyn .dl{stroke:var(--line);stroke-width:1.5;stroke-dasharray:4 4}
+svg.dyn .dp{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1;cursor:pointer}
+svg.dyn .dp.unk{fill:var(--warn-soft);stroke:var(--warn);stroke-dasharray:3 3;cursor:default}
+svg.dyn .da{stroke:var(--ink);stroke-width:1.5;fill:none}
+svg.dyn .dh{fill:var(--ink)}
+svg.dyn .dt{font-size:12px;fill:var(--ink);pointer-events:none}
+svg.dyn .dt.b{font-weight:600}
+svg.dyn .dt.m{fill:var(--muted);font-size:11px}
+.dstate{display:inline-block;padding:2px 10px;border-radius:12px;border:1px solid var(--accent);background:var(--accent-soft);font-size:12.5px}
+.chip.rvd[data-unrv]{cursor:pointer}
 .pnl{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
 .pnl h3{margin:0 0 2px;font-size:14px}
 .pnl .sub{font-size:12px;color:var(--muted);margin-bottom:10px}
@@ -687,6 +699,8 @@ table.hm td.over{background:var(--err-soft)!important;color:var(--err);font-weig
   <div class="fields" id="ts_count" aria-live="polite">…</div>
   <div class="g3"><div><label for="ts_build">빌드 / SW 버전</label><input id="ts_build" placeholder="예: SW 0.4.0 (a1b2c3)"></div><div><label for="ts_sample">HW 샘플</label><input id="ts_sample" placeholder="예: B 샘플 #12"></div><div><label for="ts_env">시험 환경</label><input id="ts_env" placeholder="예: dSPACE HIL #2"></div></div>
   <div class="g3"><div><label for="ts_ps">계획 시작</label><input type="date" id="ts_ps"></div><div><label for="ts_pe">계획 종료</label><input type="date" id="ts_pe"></div><div><label for="ts_owner">담당</label><input id="ts_owner"></div></div>
+  <div class="g2"><div><label for="ts_rel">대상 릴리스</label><select id="ts_rel"></select></div><div><label for="ts_sel">검증 수단 선택 기준</label><select id="ts_sel"></select></div></div>
+  <label for="ts_seln">선택 근거 · 회귀 범위</label><input id="ts_seln" placeholder="예: CR-012 영향 범위(토크 제어) + 안전 요구 전체 회귀">
   <label for="ts_desc">설명 · 시험 목적</label><textarea id="ts_desc" placeholder="예: B 샘플 SW 0.4.0 SWE.6 회귀, CR-0012 반영 확인"></textarea>
   <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" type="button" id="tsClose">취소</button><button class="btn primary" type="submit" id="tsGo">세션 만들기</button></div></form>
 </dialog>
@@ -970,7 +984,7 @@ function viewStage(){
   const st=S.stageById[view.sid]; const c=S.stage_counts[st.id]; const its=stageItems(st.id);
   const prev=S.stages.filter(s=>s.next.includes(st.id)||(st.verifies&&s.id===st.verifies));
   const nexts=[...st.next, ...S.stages.filter(s=>s.verifies===st.id).map(s=>s.id)];
-  const tabs=[['doc','라이브 문서'],['table','표'],...(st.id==='SYS1'?[['cm','컴플라이언스']]:[]),...(st.canvas?[['canvas','블록도']]:[]),['board','리뷰 보드'],['trace','추적'],['quality','품질']];
+  const tabs=[['doc','라이브 문서'],['table','표'],...(st.id==='SYS1'?[['cm','컴플라이언스']]:[]),...(st.canvas?[['canvas','블록도'],['dyn','동적 뷰']]:[]),['board','리뷰 보드'],['trace','추적'],['quality','품질']];
   if(stageTab==='canvas'&&!st.canvas) stageTab='doc';
   if(stageTab==='cm'&&st.id!=='SYS1') stageTab='doc';
   $('#content').innerHTML=`<div class="bar"><div><h1>${esc(st.aspice)} ${esc(st.name)}</h1><div class="sub">${c.total}건 · 승인 ${c.status.approved||0} · 초안 ${c.status.draft||0}${c.suspect?` · <span style="color:var(--err)">Suspect ${c.suspect}</span>`:''}</div></div><span class="spacer"></span>
@@ -981,7 +995,7 @@ function viewStage(){
   $('#content').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{stageTab=b.dataset.tab;render();});
   $('#content').querySelectorAll('[data-dv]').forEach(b=>b.onclick=()=>{const [f,t]=b.dataset.dv.split('|');openDerive(f,[t]);});
   if($('#dvOpen')) $('#dvOpen').onclick=()=>openDerive(st.id,nexts);
-  ({doc:stageDoc,table:stageTable,cm:stageCompliance,canvas:stageCanvas,board:stageBoard,trace:stageTrace,quality:stageQuality})[stageTab](st,its);
+  ({doc:stageDoc,table:stageTable,cm:stageCompliance,canvas:stageCanvas,dyn:stageDyn,board:stageBoard,trace:stageTrace,quality:stageQuality})[stageTab](st,its);
 }
 async function stageDoc(st,its){
   const body=$('#stageBody');
@@ -1034,11 +1048,19 @@ function stageTrace(st,its){
     const ups=S.items.filter(i=>i.type===up&&i.status!=='deleted'), dns=S.items.filter(i=>i.type===dn&&i.status!=='deleted');
     const covered=ups.filter(u=>(S.down[u.id]||[]).some(l=>l.role===role&&l.state==='confirmed'&&S.byId[l.src]?.type===dn)).length;
     const orphans=dns.filter(d=>!(S.up[d.id]||[]).some(l=>l.role===role&&l.state==='confirmed'&&S.byId[l.dst]?.type===up));
-    $('#tr').innerHTML=`<div class="cards"><div class="card"><b>${covered}/${ups.length}</b>${up} 하위 연결</div><div class="card ${orphans.length?'warn':''}"><b>${orphans.length}</b>${dn} 상위 미연결</div></div>
+    const conf=ups.flatMap(u=>(S.down[u.id]||[]).filter(l=>l.role===role&&l.state==='confirmed'&&S.byId[l.src]?.type===dn)), rv=conf.filter(l=>l.reviewed_at), todo=conf.filter(l=>!l.reviewed_at&&!l.suspect);
+    const canRv=!STATIC&&atLeast('engineer');
+    $('#tr').innerHTML=`<div class="cards"><div class="card ${conf.length&&rv.length<conf.length?'warn':''}" title="링크가 있다는 것과, 두 항목의 내용이 서로 맞는지 누군가 확인했다는 것은 다릅니다"><b>${rv.length}/${conf.length}</b>일관성 검토 완료</div><div class="card"><b>${covered}/${ups.length}</b>${up} 하위 연결</div><div class="card ${orphans.length?'warn':''}"><b>${orphans.length}</b>${dn} 상위 미연결</div></div>
+     ${canRv&&todo.length?`<div class="row" style="margin:0 0 10px"><span class="muted" style="font-size:12.5px">각 링크의 양쪽 내용을 비교해 서로 맞으면 “검토”를 누르세요. 상위 항목이 바뀌면 검토 기록은 자동으로 지워집니다.</span><span class="spacer"></span><button class="btn" id="rvAll">미검토 ${todo.length}건 모두 검토 완료</button></div>`:''}
      <table class="list"><tr><th style="width:40%">${up}</th><th>${dn} (${role})</th></tr>${ups.map(u=>{const ls=(S.down[u.id]||[]).filter(l=>l.role===role&&S.byId[l.src]?.type===dn);
-       return `<tr><td data-open="${esc(u.id)}"><span class="id" style="--c:${tcolor(up)}">${esc(u.id)}</span><div class="muted">${esc(u.text.slice(0,140))}</div></td><td>${ls.map(l=>`<div class="lk ${l.state==='proposed'?'prop':''}"><span class="id" data-open="${esc(l.src)}" style="--c:${tcolor(dn)}">${esc(l.src)}</span>${l.suspect?'<span class="chip sus">SUSPECT</span>':''}<span class="t">${esc(S.byId[l.src]?.text||'')}</span>${l.state==='proposed'&&!STATIC?`<button class="btn sm" data-ok="${esc(l.src)}|${role}|${esc(u.id)}">✓</button><button class="btn sm" data-no="${esc(l.src)}|${role}|${esc(u.id)}">✕</button>`:''}</div>`).join('')||'<span class="chip err">미연결</span>'}</td></tr>`;}).join('')}</table>
+       return `<tr><td data-open="${esc(u.id)}"><span class="id" style="--c:${tcolor(up)}">${esc(u.id)}</span><div class="muted">${esc(u.text.slice(0,140))}</div></td><td>${ls.map(l=>`<div class="lk ${l.state==='proposed'?'prop':''}"><span class="id" data-open="${esc(l.src)}" style="--c:${tcolor(dn)}">${esc(l.src)}</span>${l.suspect?'<span class="chip sus">SUSPECT</span>':''}<span class="t">${esc(S.byId[l.src]?.text||'')}</span>${l.state!=='confirmed'?'':l.reviewed_at?`<span class="chip ok rvd" ${canRv?`data-unrv="${esc(l.src)}|${role}|${esc(u.id)}"`:''} title="일관성 검토: ${esc(l.reviewed_by)} · ${fmtT(l.reviewed_at)}${canRv?' — 누르면 취소':''}">✓ 검토 ${esc(l.reviewed_by)}</span>`:canRv?`<button class="btn sm" data-rv="${esc(l.src)}|${role}|${esc(u.id)}" title="두 항목의 내용이 서로 일관됨을 확인">검토</button>`:'<span class="chip">미검토</span>'}${l.state==='proposed'&&!STATIC?`<button class="btn sm" data-ok="${esc(l.src)}|${role}|${esc(u.id)}">✓</button><button class="btn sm" data-no="${esc(l.src)}|${role}|${esc(u.id)}">✕</button>`:''}</div>`).join('')||'<span class="chip err">미연결</span>'}</td></tr>`;}).join('')}</table>
      ${orphans.length?`<h3 style="margin:18px 0 8px">상위 미연결 ${dn} (${orphans.length})</h3><table class="list">${orphans.map(o=>`<tr data-open="${esc(o.id)}"><td style="width:170px"><span class="id" style="--c:${tcolor(dn)}">${esc(o.id)}</span></td><td>${esc(o.text.slice(0,200))}</td></tr>`).join('')}</table>`:''}`;
     bindOpen($('#tr'));
+    const rvCall=async(links,undo)=>{try{const r=await api('/api/link/review',{links,undo});await load();toast(undo?'검토 기록을 지웠습니다':`일관성 검토 ${r.reviewed}건 기록`);}catch(e){toast(e.message)}};
+    const L3=v=>{const [src,role,dst]=v.split('|');return {src,role,dst};};
+    $('#tr').querySelectorAll('[data-rv]').forEach(b=>b.onclick=ev=>{ev.stopPropagation();rvCall([L3(b.dataset.rv)]);});
+    $('#tr').querySelectorAll('[data-unrv]').forEach(b=>b.onclick=ev=>{ev.stopPropagation();rvCall([L3(b.dataset.unrv)],true);});
+    if($('#rvAll')) $('#rvAll').onclick=async()=>{ if(!confirm(`미검토 링크 ${todo.length}건을 모두 “일관성 검토 완료”로 기록할까요? 각 링크의 양쪽 내용을 실제로 비교한 경우에만 누르세요.`)) return; rvCall(todo.map(l=>({src:l.src,role:l.role,dst:l.dst}))); };
     $('#tr').querySelectorAll('[data-ok]').forEach(b=>b.onclick=async ev=>{ev.stopPropagation();const [s,r,d]=b.dataset.ok.split('|');try{await api('/api/link',{src:s,role:r,dst:d});await load();toast('확정');}catch(e){toast(e.message)}});
     $('#tr').querySelectorAll('[data-no]').forEach(b=>b.onclick=async ev=>{ev.stopPropagation();const [s,r,d]=b.dataset.no.split('|');await api('/api/link/delete',{src:s,role:r,dst:d});await load();});};
   $('#pair').onchange=draw; draw();
@@ -1073,7 +1095,7 @@ function viewHistory(){
   const fmt=t=>new Date(t*1000).toLocaleString();
   $('#content').innerHTML=`<div class="bar"><h1>이력 · 베이스라인 (SUP.8 / SUP.10)</h1><span class="spacer"></span>${STATIC?'':'<button class="btn" id="goCh">요구사양서 변경 분석 보고서</button>'}</div><h3>임포트 이력</h3><table class="list"><tr><th>시각</th><th>문서</th><th>개정</th><th>파일</th><th>신규</th><th>변경</th><th>동일</th><th>삭제</th></tr>${S.imports.slice().reverse().map(i=>`<tr><td>${fmt(i.at)}</td><td>${esc(i.doc)}</td><td>${esc(i.rev)}</td><td class="muted">${esc(i.summary.file)}</td><td>${i.summary.new}</td><td>${i.summary.modified}</td><td>${i.summary.unchanged}</td><td>${i.summary.deleted}</td></tr>`).join('')||'<tr><td colspan=8 class="muted">없음</td></tr>'}</table>
    <h3 style="margin-top:22px">베이스라인</h3>${STATIC?'':'<div class="row" style="margin-bottom:8px"><input id="blname" class="btn" placeholder="BL_v1.0"><button class="btn" id="blgo">베이스라인 생성</button></div>'}
-   <table class="list"><tr><th>이름</th><th>시각</th><th>메모</th></tr>${S.baselines.map(b=>`<tr><td>${esc(b.name)}</td><td>${fmt(b.at)}</td><td>${esc(b.note)}</td></tr>`).join('')||'<tr><td colspan=3 class="muted">없음</td></tr>'}</table>`;
+   <table class="list"><tr><th>이름</th><th>시각</th><th>메모</th><th></th></tr>${S.baselines.map(b=>`<tr><td>${esc(b.name)}</td><td>${fmt(b.at)}</td><td>${esc(b.note)}</td><td style="text-align:right">${STATIC?'':`<button class="btn sm" data-com="${esc(b.name)}" title="이 베이스라인을 누구에게 전달했는지 기록">전달 기록</button>`}</td></tr>`).join('')||'<tr><td colspan=3 class="muted">없음</td></tr>'}</table>`;
   if($('#goCh')) $('#goCh').onclick=()=>{view={kind:'changes'};render();};
   if($('#blgo')) $('#blgo').onclick=async()=>{const n=$('#blname').value.trim();if(!n)return;try{await api('/api/baseline',{name:n});await load();toast('베이스라인 생성');}catch(e){toast(e.message)}};
 }
@@ -1108,6 +1130,41 @@ function nodeHTML(n,p,ro){
     <div class="nt">${esc(n.title)}</div>${a.hw?.part_number?`<div class="np" title="${esc(a.hw.part_number)}">${esc(a.hw.part_number)}</div>`:''}
     <div class="nb">${c.PASS?`<span class="res PASS" title="PASS ${c.PASS}건">✓ ${c.PASS}</span>`:''}${c.FAIL?`<span class="res FAIL" title="FAIL ${c.FAIL}건">✕ ${c.FAIL}</span>`:''}${c.other?`<span class="res" title="결과 없음 ${c.other}건">○ ${c.other}</span>`:''}${!v.length?'<span class="res" title="검증 TC 없음">TC 없음</span>':''}${sw?`<span class="chip" title="이 블록을 제어하는 SW (controls)">SW ${sw}</span>`:''}</div>
     ${ro?'':`<button class="port" data-port="${esc(n.id)}" aria-label="${esc(n.id)} 에서 인터페이스 연결" title="다른 블록으로 끌어 인터페이스 연결"></button>`}</div>`;
+}
+// ---------------- dynamic view: sequence and state scenarios of an architecture ----------------
+const svgT=t=>esc(t.length>30?t.slice(0,29)+'…':t);
+function dynSeq(P){
+  const ps=P.participants, W=170, top=46, rowH=46, w=Math.max(ps.length*W,340), h=top+P.steps.length*rowH+24, x=k=>ps.findIndex(p=>p.key===k)*W+W/2;
+  let g=ps.map((p,i)=>`<line x1="${i*W+W/2}" y1="${top-8}" x2="${i*W+W/2}" y2="${h-10}" class="dl"/><rect x="${i*W+10}" y="6" width="${W-20}" height="32" rx="6" class="dp ${p.item?'':'unk'}" ${p.item?`data-open="${esc(p.item)}"`:''}/><text x="${i*W+W/2}" y="27" text-anchor="middle" class="dt b">${svgT(p.name.length>18?p.name.slice(0,17)+'…':p.name)}</text>`).join('');
+  P.steps.forEach((s,i)=>{const y=top+i*rowH+30, a=x(s.from), b=x(s.to), lbl=`${i+1}. ${s.msg}`;
+    if(a===b) g+=`<path d="M${a} ${y-14} h34 v14 h-28" class="da" marker-end="url(#dah)"/><text x="${a+40}" y="${y-10}" class="dt">${svgT(lbl)}</text>${s.extra?`<text x="${a+40}" y="${y+4}" class="dt m">[${svgT(s.extra)}]</text>`:''}`;
+    else{const d=b>a?-6:6; g+=`<line x1="${a}" y1="${y}" x2="${b+d}" y2="${y}" class="da" marker-end="url(#dah)"/><text x="${(a+b)/2}" y="${y-7}" text-anchor="middle" class="dt">${svgT(lbl)}</text>${s.extra?`<text x="${(a+b)/2}" y="${y+14}" text-anchor="middle" class="dt m">[${svgT(s.extra)}]</text>`:''}`;}});
+  return `<svg class="dyn" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="시퀀스 다이어그램"><defs><marker id="dah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="dh"/></marker></defs>${g}</svg>`;
+}
+function dynState(P){
+  return `<table class="list dynst"><tr><th style="width:36px">#</th><th>현재 상태</th><th>이벤트</th><th>조건 (guard)</th><th>다음 상태</th></tr>${P.steps.map((s,i)=>`<tr><td class="muted">${i+1}</td><td><span class="dstate">${esc(s.from)}</span></td><td>${esc(s.msg||'—')}</td><td class="muted">${esc(s.extra||'—')}</td><td>→ <span class="dstate">${esc(s.to)}</span></td></tr>`).join('')}</table>
+   <div class="muted" style="font-size:12px;margin-top:6px">상태 ${P.participants.length}개 · 전이 ${P.steps.length}개${(()=>{const dead=P.participants.filter(p=>!P.steps.some(s=>s.from===p.key));return dead.length?` · 나가는 전이가 없는 상태: ${dead.map(p=>esc(p.name)).join(', ')}`:'';})()}</div>`;
+}
+async function stageDyn(st){
+  const body=$('#stageBody'); $('#left').innerHTML=''; body.innerHTML='<div class="muted">불러오는 중…</div>';
+  let D; try{ D=await api('/api/dynamic?canvas='+encodeURIComponent(st.canvas)); }catch(e){ body.innerHTML=`<div class="empty">${esc(e.message)}</div>`; return; }
+  const can=!STATIC&&atLeast('engineer');
+  const ex=D.blocks.length>=2?`${D.blocks[0].name} -> ${D.blocks[1].name}: 요청 [10 ms 주기]\n${D.blocks[1].name} -> ${D.blocks[0].name}: 응답`:'Sensor -> Controller: 측정값 [1 ms]\nController -> Actuator: 구동 명령';
+  const edit=async(d)=>{ const v=await formDlg({title:d?`${d.id} 수정`:'새 동적 시나리오',desc:'한 줄에 하나씩 “보내는 쪽 -> 받는 쪽: 메시지 [타이밍·조건]” 으로 적습니다. 이름은 블록도의 블록 이름이나 ID 를 쓰세요.',ok:'저장',fields:[
+      {k:'title',label:'시나리오 이름',value:d?.title||'',ph:'예: 정상 기동 시퀀스',req:true},{k:'kind',label:'종류',type:'select',value:d?.kind||'sequence',options:Object.entries(D.kinds)},
+      {k:'script',label:'내용',type:'textarea',value:d?d.script:ex,ph:ex},{k:'reqs',label:'이 시나리오가 설명하는 요구사항 ID (쉼표로 구분)',value:(d?.reqs||[]).join(', '),ph:'예: SYS2-0012, SYS2-0031'},{k:'note',label:'비고 (가정 · 타이밍 예산 · 자원 사용)',type:'textarea',value:d?.note||''}]});
+    if(!v) return; try{ await api('/api/dynamic',{...v,id:d?.id,canvas:st.canvas}); toast('저장했습니다'); stageDyn(st); }catch(e){ toast(e.message); } };
+  body.innerHTML=`<div class="row" style="margin-bottom:12px"><span class="muted" style="font-size:13px">블록도는 <b>무엇이 있는지</b>, 동적 뷰는 그 요소들이 <b>어떤 순서와 조건으로 동작하는지</b>를 보여 줍니다 (${esc(st.aspice)} 동적 관점).</span><span class="spacer"></span>${can?'<button class="btn pri" id="dyNew">새 시나리오</button>':''}</div>
+   ${D.scenarios.length?D.scenarios.map(d=>`<div class="pnl dyc" style="margin-bottom:14px"><div class="row"><b>${esc(d.id)} · ${esc(d.title)}</b><span class="chip">${esc(D.kinds[d.kind])}</span><span class="spacer"></span><span class="muted" style="font-size:12px">${esc(d.updated_by||'')} · ${fmtT(d.updated)}</span>${can?`<button class="btn sm" data-dye="${esc(d.id)}">수정</button><button class="btn sm" data-dyd="${esc(d.id)}">삭제</button>`:''}</div>
+     <div class="row" style="margin:6px 0 10px;flex-wrap:wrap;gap:6px"><span class="muted" style="font-size:12px">요구사항</span>${d.reqs.length?d.reqs.map(r=>`<span class="id" data-open="${esc(r)}" style="--c:${tcolor(S.byId[r]?.type)};cursor:pointer" title="${esc(S.byId[r]?.text?.slice(0,160)||'')}">${esc(r)}</span>`).join(''):'<span class="chip warn">연결 없음</span>'}${d.parsed.unknown.length?`<span class="chip warn" title="블록도에 없는 이름입니다">블록도에 없음: ${esc(d.parsed.unknown.join(', '))}</span>`:''}</div>
+     ${d.parsed.steps.length?`<div class="dynwrap">${d.kind==='state'?dynState(d.parsed):dynSeq(d.parsed)}</div>`:'<div class="muted">내용이 없습니다 — “수정”에서 “A -> B: 메시지” 형태로 적으세요.</div>'}
+     ${d.parsed.notes.length?`<div class="muted" style="font-size:12px;margin-top:6px">${d.parsed.notes.map(n=>esc(n.text)).join(' · ')}</div>`:''}${d.note?`<p class="info" style="margin:8px 0 0">${esc(d.note)}</p>`:''}</div>`).join('')
+     :`<div class="empty"><b>동적 시나리오가 아직 없습니다</b>${can?'“새 시나리오”로 기동·정상 동작·고장 대응 같은 대표 시나리오를 적어 두세요. 블록 이름만 맞추면 그림은 자동으로 그려집니다.':''}</div>`}
+   ${D.unused.length?`<div class="muted" style="font-size:12.5px">어느 시퀀스에도 나오지 않는 블록 ${D.unused.length}개: ${D.unused.slice(0,12).map(b=>esc(b.name)).join(', ')}${D.unused.length>12?' …':''}</div>`:''}`;
+  bindOpen(body);
+  if($('#dyNew')) $('#dyNew').onclick=()=>edit(null);
+  body.querySelectorAll('[data-dye]').forEach(b=>b.onclick=()=>edit(D.scenarios.find(d=>d.id===b.dataset.dye)));
+  body.querySelectorAll('[data-dyd]').forEach(b=>b.onclick=async()=>{ if(!confirm(`${b.dataset.dyd} 시나리오를 삭제할까요?`)) return; await api('/api/dynamic/delete',{id:b.dataset.dyd}); stageDyn(st); });
 }
 function stageCanvas(st){
   const M=canvasModel(st), body=$('#stageBody'), ro=!!STATIC;
@@ -1828,6 +1885,14 @@ async function pdfToWord(f, btn){
 $('#impFile').addEventListener('change',e=>{ const f=e.target.files[0]; $('#impPdf').hidden=!(f&&/\.pdf$/i.test(f.name)&&atLeast('engineer')); });
 $('#impToWord').onclick=()=>pdfToWord($('#impFile').files[0],$('#impToWord'));
 
+// ---------------- communication record shortcut (baseline / session -> COM record) ----------------
+async function comRecord(type,ref,title){
+  try{ if(!SP.data) SP.data=await api('/api/sup'); }catch(e){ toast(e.message); return; }
+  newRecord('COM',{title,f_subject_type:type,f_reference:ref});
+}
+document.addEventListener('click',e=>{ const c2=e.target.closest('[data-com2]'); if(c2) comRecord('검증 결과 요약',c2.dataset.com2,`${c2.dataset.com2} 검증 결과 전달`);
+  const b=e.target.closest('[data-com]'); if(b) comRecord('베이스라인',b.dataset.com,`베이스라인 ${b.dataset.com} 전달`); });
+
 // ---------------- requirements traceability matrix ----------------
 const RT={tab:'chain',root:'SYS1',doc:'',domain:'',q:'',gaps:false,a:'',b:'',xdom:'',data:null,x:null};
 const RTV={pass:['검증 완료','ok'],fail:['시험 실패','err'],tested:['시험 연결 · 결과 미완','warn'],no_test:['시험 미연결','warn'],open:['전개 안 됨','err']};
@@ -2288,7 +2353,8 @@ async function viewChanges(){
 }
 // ---------------- SUP.1 · SUP.8 · SUP.9 · SUP.10 ----------------
 const SP={data:null,tab:'overview',flt:{},q:''};
-const SUP_TABS=[['overview','개요'],['PR','문제 · SUP.9'],['CR','변경 요청 · SUP.10'],['QA','품질 보증 · SUP.1'],['REL','형상·릴리스 · SUP.8']];
+const SUP_TABS=[['overview','개요'],['PR','문제 · SUP.9'],['CR','변경 요청 · SUP.10'],['QA','품질 보증 · SUP.1'],['REL','형상·릴리스 · SUP.8'],['COM','전달·합의'],['RSK','리스크 · MAN.5'],['ENG','분석·전략·밸리데이션']];
+const SUP_GROUP={QA:['QA','QF'],ENG:['AA','STR','VAL']};
 $('#btnSup').onclick=()=>{view={kind:'sup'};render();};
 function viewSup(){ if(view.rid) return viewRecord(view.rid); return viewSupList(); }
 const stCls=(k,s)=>({closed:'approved',verified:'approved',released:'approved',done:'approved',rejected:'deleted',duplicate:'deleted',deferred:'warn',approved:'review',review:'review'}[s]||(['new','submitted','open','planned','draft'].includes(s)?'draft':'review'));
@@ -2297,10 +2363,10 @@ async function viewSupList(){
   if(!SP.data) c.innerHTML='<div class="empty">불러오는 중…</div>';
   try{ SP.data=await api('/api/sup'); }catch(e){ c.innerHTML=`<div class="empty">${esc(e.message)}</div>`; return; }
   const D=SP.data;
-  c.innerHTML=`<div class="bar"><h1>지원 프로세스</h1><span class="sub">SUP.1 품질 보증 · SUP.8 형상 관리 · SUP.9 문제 해결 · SUP.10 변경 요청</span></div>
+  c.innerHTML=`<div class="bar"><h1>지원 프로세스</h1><span class="sub">SUP.1 품질 보증 · SUP.8 형상 관리 · SUP.9 문제 해결 · SUP.10 변경 요청 · 전달·합의 · MAN.5 리스크 · 아키텍처 분석 · 프로세스 전략 · VAL.1</span></div>
    <div class="tabs">${SUP_TABS.map(([k,n])=>`<button class="${SP.tab===k?'on':''}" data-st="${k}">${n}</button>`).join('')}</div><div id="supBody"></div>`;
   c.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{SP.tab=b.dataset.st;SP.q='';viewSupList();});
-  if(SP.tab==='overview') supOverview(); else if(SP.tab==='QA') { supList('QA'); } else if(SP.tab==='REL') supRelease(); else supList(SP.tab);
+  if(SP.tab==='overview') supOverview(); else if(SP.tab==='REL') supRelease(); else supList(SP.tab);
 }
 function supOverview(){
   const D=SP.data, R=D.records, K=D.kinds, open=k=>R.filter(r=>r.kind===k&&!K[k].terminal.includes(r.status));
@@ -2334,7 +2400,7 @@ function supTable(rows){
 }
 function bindRec(root){ root.querySelectorAll('[data-rec]').forEach(e=>e.onclick=ev=>{ev.stopPropagation();view={kind:'sup',rid:e.dataset.rec};render();}); bindOpen(root); }
 function supList(kind){
-  const D=SP.data, K=D.kinds, kinds=kind==='QA'?['QA','QF']:[kind];
+  const D=SP.data, K=D.kinds, kinds=SUP_GROUP[kind]||[kind];
   const f=SP.flt[kind]||(kind==='REL'?'all':'open'), q=SP.q.toLowerCase();
   let html='';
   for(const k of kinds){
@@ -2351,10 +2417,10 @@ function supList(kind){
   $('#supBody').querySelectorAll('[data-new]').forEach(b=>b.onclick=()=>newRecord(b.dataset.new));
   bindRec($('#supBody'));
 }
-const kindEmpty=k=>({PR:'문제 기록이 없습니다. 테스트 세션의 FAIL 행에서 "문제 등록"을 누르거나 여기서 새로 만드세요.',CR:'변경 요청이 없습니다. 문제 기록에서 "변경 요청 만들기"를 누르거나 새로 만드세요.',QA:'QA 점검이 없습니다. 단계(SYS2, SWE1 …)나 프로세스(SUP.8, MAN.3 …)를 대상으로 점검을 만들면 체크리스트가 자동으로 채워집니다.',QF:'QA 지적이 없습니다. 점검 체크리스트의 NOK 항목에서 만들 수 있습니다.',REL:'릴리스 기록이 없습니다.'}[k]);
+const kindEmpty=k=>({COM:'전달·합의 기록이 없습니다. 베이스라인·요구사항 명세·검증 결과를 누구에게 어떻게 전달했고 무엇을 합의했는지 남기세요 (PAM 4.0 각 프로세스의 마지막 BP).',RSK:'리스크가 없습니다. 기술·일정·공급사 리스크를 등록하고 발생 가능성 × 영향도로 관리하세요.',AA:'아키텍처 분석 기록이 없습니다. 자원 사용량·타이밍·인터페이스·안전 분석 결과를 남기세요 (SYS.3 / SWE.2 / HWE.2).',STR:'프로세스 전략이 없습니다. 능력 수준 2 를 목표로 하면 프로세스별 목표·전략·책임을 정의하세요 (검증 전략 포함).',VAL:'밸리데이션 수단이 없습니다. 최종 사용 환경에서 고객 요구를 확인하는 방법을 정의하세요 (VAL.1).',PR:'문제 기록이 없습니다. 테스트 세션의 FAIL 행에서 "문제 등록"을 누르거나 여기서 새로 만드세요.',CR:'변경 요청이 없습니다. 문제 기록에서 "변경 요청 만들기"를 누르거나 새로 만드세요.',QA:'QA 점검이 없습니다. 단계(SYS2, SWE1 …)나 프로세스(SUP.8, MAN.3 …)를 대상으로 점검을 만들면 체크리스트가 자동으로 채워집니다.',QF:'QA 지적이 없습니다. 점검 체크리스트의 NOK 항목에서 만들 수 있습니다.',REL:'릴리스 기록이 없습니다.'}[k]);
 async function newRecord(kind,preset={}){
   const kk=SP.data.kinds[kind], req=kk.fields.filter(f=>f.required||['target_release','due'].includes(f.key));
-  const fs=[{k:'title',label:'제목',value:preset.title||'',req:true},...req.map(f=>f.type==='enum'?{k:'f_'+f.key,label:f.label,type:'select',value:f.options[0],options:f.options.map(o=>[o,o])}:{k:'f_'+f.key,label:f.label+(f.help?` — ${f.help}`:''),type:f.type==='long'?'textarea':f.type==='num'?'number':f.type==='date'?'date':'text',value:'',req:f.required&&f.type!=='num'}),
+  const fs=[{k:'title',label:'제목',value:preset.title||'',req:true},...req.map(f=>f.type==='enum'?{k:'f_'+f.key,label:f.label,type:'select',value:preset['f_'+f.key]||f.options[0],options:f.options.map(o=>[o,o])}:{k:'f_'+f.key,label:f.label+(f.help?` — ${f.help}`:''),type:f.type==='long'?'textarea':f.type==='num'?'number':f.type==='date'?'date':'text',value:preset['f_'+f.key]||'',req:f.required&&f.type!=='num'}),
     {k:'owner',label:'담당',value:''},{k:'due',label:'기한',type:'date',value:''}];
   if(kind==='QA') fs.splice(1,0);
   const v=await formDlg({title:`새 ${kk.label} (${kk.process})`,desc:kind==='QA'?'대상이 단계면 산출물 점검, SUP.8·SUP.9·SUP.10·MAN.3 이면 프로세스 점검 체크리스트가 만들어집니다.':'',ok:'만들기',fields:fs});
@@ -2521,12 +2587,15 @@ function drawTrend(T){
 }
 // ---- new session ----
 let tsTimer=null;
+const TS_SEL=['전체 (모든 검증 수단)','회귀 — 변경 영향 범위','재검증 — 실패·미통과','신규 기능','리스크 기반 선별','릴리스 인수 기준'];
 async function openNewSession(){
   const vs=S.stages.filter(s=>s.side==='verify');
   $('#ts_stage').innerHTML=vs.map(s=>`<option value="${s.id}">${s.aspice} ${esc(s.name)} (${S.stage_counts[s.id]?.total||0})</option>`).join('');
   const best=vs.slice().sort((a,b)=>(S.stage_counts[b.id]?.total||0)-(S.stage_counts[a.id]?.total||0))[0]; if(best) $('#ts_stage').value=best.id;
   $('#ts_domain').innerHTML='<option value="">전체</option>'+Object.entries(S.domain_names||{}).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('');
-  ['#ts_name','#ts_q','#ts_build','#ts_sample','#ts_env','#ts_desc','#ts_ps','#ts_pe'].forEach(k=>$(k).value=''); $('#ts_owner').value=ME?.username||''; $('#ts_only').value='all';
+  ['#ts_name','#ts_q','#ts_build','#ts_sample','#ts_env','#ts_desc','#ts_ps','#ts_pe','#ts_seln'].forEach(k=>$(k).value='');
+  $('#ts_rel').innerHTML='<option value="">(지정 안 함)</option>'+(S.releases||[]).map(r=>`<option>${esc(r)}</option>`).join('');
+  $('#ts_sel').innerHTML='<option value="">TC 선택 조건에 따라 자동</option>'+TS_SEL.map(r=>`<option>${esc(r)}</option>`).join(''); $('#ts_owner').value=ME?.username||''; $('#ts_only').value='all';
   const upd=()=>{clearTimeout(tsTimer);tsTimer=setTimeout(async()=>{ try{ const r=await api(`/api/tests/candidates?stage=${$('#ts_stage').value}&only=${$('#ts_only').value}&domain=${$('#ts_domain').value}&q=${encodeURIComponent($('#ts_q').value)}`);
       const c=r.candidates, last=c.reduce((a,x)=>(a[x.last]=(a[x.last]||0)+1,a),{});
       $('#ts_count').innerHTML=`선택될 TC <b>${c.length}</b>건 — 최근 결과: ${Object.entries(last).map(([k,v])=>`${RS[k]||k} ${v}`).join(' · ')||'—'}${c.filter(x=>x.stale).length?` · 재시험 필요 ${c.filter(x=>x.stale).length}`:''}`; $('#tsGo').disabled=!c.length;
@@ -2537,7 +2606,7 @@ async function openNewSession(){
 $('#tsClose').onclick=()=>$('#dlgTs').close();
 $('#tsForm').onsubmit=async ev=>{ ev.preventDefault();
   try{ const s=await api('/api/tests/session',{name:$('#ts_name').value,stage:$('#ts_stage').value,only:$('#ts_only').value,domain:$('#ts_domain').value,q:$('#ts_q').value,
-      build:$('#ts_build').value,sample:$('#ts_sample').value,environment:$('#ts_env').value,planned_start:$('#ts_ps').value,planned_end:$('#ts_pe').value,owner:$('#ts_owner').value,description:$('#ts_desc').value});
+      build:$('#ts_build').value,sample:$('#ts_sample').value,environment:$('#ts_env').value,planned_start:$('#ts_ps').value,planned_end:$('#ts_pe').value,owner:$('#ts_owner').value,description:$('#ts_desc').value,release:$('#ts_rel').value,selection:$('#ts_sel').value,selection_note:$('#ts_seln').value});
     $('#dlgTs').close(); toast(`${s.id} 생성 — TC ${s.counts.total}건`); view={kind:'tests',sid:s.id}; TS.filter=''; render(); }catch(e){ toast(e.message); } };
 // ---- session detail ----
 async function viewSession(sid,keep){
@@ -2557,11 +2626,13 @@ function drawSession(keep){
     ${s.status==='planned'&&canRun?'<button class="btn" data-act="start">시작</button>':''}
     ${canRun?'<button class="btn" id="tsAdd">TC 추가</button><button class="btn" id="tsEdit">정보 수정</button><button class="btn" data-act="abort">중단</button><button class="btn primary" data-act="complete">완료 처리</button>':''}
     ${closed&&pm?'<button class="btn" data-act="reopen">다시 열기</button>':''}${pm&&s.status!=='completed'?'<button class="btn" data-act="delete">삭제</button>':''}
-    <a class="btn" href="/api/tests/session/${encodeURIComponent(s.id)}/xlsx">결과 보고서 (Excel)</a></div>
+    <a class="btn" href="/api/tests/session/${encodeURIComponent(s.id)}/xlsx">결과 보고서 (Excel)</a><a class="btn" href="/api/tests/session/${encodeURIComponent(s.id)}/report" title="검증 범위·선택 기준·결과·커버리지·결론을 한 문서로">검증 요약 보고서 (Word)</a>${atLeast('engineer')?`<button class="btn" data-com2="${esc(s.id)}" title="결과를 누구에게 전달했는지 기록">전달 기록</button>`:''}</div>
    <div class="cards"><div class="card"><span class="lbl">상태</span><b style="font-size:18px;padding:5px 0">${SST[s.status]}${s.verdict?` · ${esc(s.verdict)}`:''}</b><small>${s.closed?'종료 '+fmtT(s.closed)+' · '+esc(s.closed_by):s.started?'시작 '+fmtT(s.started):'아직 시작 전'}</small></div>
      <div class="card" style="flex:1;min-width:260px"><span class="lbl">진행 ${k.progress}% · ${k.executed+k.N_A} / ${k.total}</span><div style="padding:10px 0 4px">${sbar([['ps',k.PASS,'PASS'],['fl',k.FAIL,'FAIL'],['bl',k.BLOCKED,'BLOCKED'],['na',k.N_A,'해당 없음'],['nr',k.NOT_RUN,'미실행']],k.total,s.id)}</div><small>PASS ${k.PASS} · FAIL ${k.FAIL} · BLOCKED ${k.BLOCKED} · 해당 없음 ${k.N_A} · 미실행 ${k.NOT_RUN}</small></div>
      <div class="card ${k.pass_rate==null?'':k.pass_rate<90?'warn':'ok'}"><span class="lbl">합격률</span><b>${k.pass_rate==null?'—':k.pass_rate+'%'}</b><small>실행한 TC 기준</small></div></div>
    ${s.description?`<p class="info" style="margin-top:-4px">${esc(s.description)}</p>`:''}
+   <div class="pnl" style="margin-bottom:12px;font-size:13px"><div class="row" style="gap:18px;flex-wrap:wrap"><span><span class="muted">대상 릴리스</span> <b>${esc(s.release||'—')}</b></span><span><span class="muted">선택 기준</span> <b>${esc(s.selection||'미정')}</b></span>${s.selection_note?`<span><span class="muted">근거</span> ${esc(s.selection_note)}</span>`:''}</div>
+     ${s.conclusion||s.communicated?`<div style="margin-top:6px"><span class="muted">결론</span> ${esc(s.conclusion||'—')} ${s.communicated?`· <span class="muted">전달</span> ${esc(s.communicated)}`:''}</div>`:closed?'<div class="muted" style="margin-top:6px">결과 요약·결론과 전달 대상이 비어 있습니다 — "정보 수정"에서 적으면 검증 요약 보고서에 들어갑니다.</div>':''}</div>
    <div class="pnl" style="margin-bottom:12px"><div class="row"><h3>세션 증빙</h3><span class="muted" style="font-size:12px">시험 계획서, 환경 사진, 로그 묶음 등 세션 전체에 해당하는 파일 (50MB 이하)</span></div>
      <div class="evl">${s.session_evidence.map(evHTML).join('')}</div>
      ${s.status!=='aborted'&&atLeast('engineer')?`<div class="dz" id="tsDz" style="margin-top:8px">파일을 여기에 끌어 놓거나 <label style="color:var(--accent);cursor:pointer;display:inline"><input type="file" id="tsFile" multiple hidden>파일 선택</label></div>`:''}</div>
@@ -2629,7 +2700,10 @@ async function sessionAction(act){
 }
 async function editSession(){
   const s=TS.cur;
-  const v=await formDlg({title:`${s.id} 정보 수정`,ok:'저장',fields:[{k:'name',label:'이름',value:s.name,req:true},{k:'build',label:'빌드 / SW 버전',value:s.build},{k:'sample',label:'HW 샘플',value:s.sample},{k:'environment',label:'시험 환경',value:s.environment},{k:'owner',label:'담당',value:s.owner},{k:'planned_start',label:'계획 시작',type:'date',value:s.planned_start},{k:'planned_end',label:'계획 종료',type:'date',value:s.planned_end},{k:'description',label:'설명',type:'textarea',value:s.description}]});
+  const v=await formDlg({title:`${s.id} 정보 수정`,ok:'저장',fields:[{k:'name',label:'이름',value:s.name,req:true},{k:'build',label:'빌드 / SW 버전',value:s.build},{k:'sample',label:'HW 샘플',value:s.sample},{k:'environment',label:'시험 환경',value:s.environment},{k:'owner',label:'담당',value:s.owner},{k:'planned_start',label:'계획 시작',type:'date',value:s.planned_start},{k:'planned_end',label:'계획 종료',type:'date',value:s.planned_end},{k:'description',label:'설명',type:'textarea',value:s.description},
+    {k:'release',label:'대상 릴리스',type:'select',value:s.release||'',options:[['','(지정 안 함)'],...(S.releases||[]).map(r=>[r,r]),...(s.release&&!(S.releases||[]).includes(s.release)?[[s.release,s.release]]:[])]},
+    {k:'selection',label:'검증 수단 선택 기준',type:'select',value:s.selection||'',options:[['','(미정)'],...TS_SEL.map(r=>[r,r])]},{k:'selection_note',label:'선택 근거 · 회귀 범위',type:'textarea',value:s.selection_note||''},
+    {k:'conclusion',label:'결과 요약 · 결론 (보고서에 들어감)',type:'textarea',value:s.conclusion||''},{k:'communicated',label:'결과 전달 대상',value:s.communicated||''}]});
   if(!v) return; try{ TS.cur=await api('/api/tests/session/update',{id:s.id,action:'edit',...v}); drawSession(); toast('저장'); }catch(e){ toast(e.message); }
 }
 async function addCases(){

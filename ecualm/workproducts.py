@@ -61,6 +61,18 @@ _VC = C("verification_criteria", "검증 기준", "attr:verification_criteria", 
         help_="PAM 4.0: 요구사항마다 검증 기준을 정의 (SYS.2 BP / SWE.1 BP)")
 _VM = C("verification_method", "검증 방법", "attr:verification_method", "enum", False, options=VERIFY_OPTS)
 
+REQ_TYPES_OPT = ["functional", "interface", "performance", "safety", "diagnostic", "environment", "constraint"]
+# PAM 4.0 SYS.2 / SWE.1 / HWE.1: structure & prioritise (type, release) and analyse (feasibility, risk, impact)
+_REL = C("release", "릴리스", "attr:release", "enum", True, options=[], help_="이 요구사항을 구현·검증할 릴리스 (우선순위). 목록은 alm.json 의 releases")
+_RTYPE = C("req_type", "유형", "attr:req_type", "enum", True, options=REQ_TYPES_OPT, help_="요구사항 분류 (기능·인터페이스·성능·안전·진단·환경·제약)")
+_FEAS = C("feasibility", "실현 가능성", "attr:feasibility", "enum", True, options=["가능", "조건부 가능", "불가", "추가 검토"],
+          help_="요구사항 분석 결과: 기술적 실현 가능성 (정확성·검증 가능성 포함)")
+_RISK = C("tech_risk", "기술 리스크", "attr:tech_risk", "enum", False, options=["낮음", "중간", "높음"])
+_IMPACT = C("impact_analysis", "영향 분석", "attr:impact_analysis", "long", True,
+            help_="시스템 맥락(운용 환경·인터페이스·다른 요구사항)과 비용·일정에 미치는 영향. 영향이 없으면 '없음'과 근거")
+_ANALYSIS = [_RTYPE, _REL, _FEAS, _RISK, _IMPACT]
+
+
 def _req(text_label="요구사항"):
     return C("text", text_label, "core:text", "long", True, help_="요구사항 본문 (단일·검증 가능한 문장)")
 
@@ -91,7 +103,7 @@ WORK_PRODUCTS = {
         _STATUS, _ASIL | {"required": False}, _SRC, _SEC, _VER]),
     "SYS2": ("시스템 요구사항 명세 (SyRS)", "17-00 요구사항, 17-54 요구사항 속성, 13-51 일관성 증거", [
         _ID, _NAT, _req(), C("discipline", "분야 (HW/SW)", "attr:discipline", "enum", True, options=["SW", "HW", "HW/SYS", "MECH", "SYS"]),
-        _ASIL, _VC, _VM, C("upstream", "상위 (CRS)", "up:SYS1", "ids", True, False, help_="고객 요구사항과 양방향 추적"),
+        _ASIL, _VC, _VM, *_ANALYSIS, C("upstream", "상위 (CRS)", "up:SYS1", "ids", True, False, help_="고객 요구사항과 양방향 추적"),
         C("downstream", "하위 (SYS.3·HWE.1·SWE.1)", "down:SYS3,HWE1,SWE1", "ids", False, False),
         C("tests", "검증 TC (SYS.5)", "down:SYS5", "ids", True, False, help_="SYS.5 검증 수단으로 100% 커버"),
         _STATUS, _VER, _DOM, _SRC, _SEC]),
@@ -101,7 +113,7 @@ WORK_PRODUCTS = {
         _ASIL | {"required": False},
         C("tests", "통합 TC (SYS.4)", "down:SYS4", "ids", True, False), _STATUS, _VER, _DOM]),
     "HWE1": ("HW 요구사항 명세 (HWRS)", "17-00 요구사항, 13-51 일관성 증거", [
-        _ID, _req("HW 요구사항"), _ASIL, _VC, C("upstream", "상위 (SYS.2)", "up:SYS2", "ids", True, False),
+        _ID, _req("HW 요구사항"), _ASIL, _VC, *_ANALYSIS, C("upstream", "상위 (SYS.2)", "up:SYS2", "ids", True, False),
         C("blocks", "HW 블록 (HWE.2)", "down:HWE2", "ids", True, False), C("tests", "적격성 TC (HWE.4)", "down:HWE4", "ids", True, False),
         _STATUS, _VER, _DOM, _SRC]),
     "HWE2": ("HW 아키텍처·설계 (HWAD)", "04-52 HW 아키텍처, 04-53 HW 상세 설계", [
@@ -114,7 +126,7 @@ WORK_PRODUCTS = {
         _ID, _NAT, _req("SW 요구사항"), _ASIL,
         C("pre", "Pre-condition", "attr:spec.pre_condition", "long", True), C("trigger", "Trigger", "attr:spec.trigger", "long", False),
         C("timing", "Timing", "attr:spec.timing", req=True), C("output", "Output", "attr:spec.output", "long", True),
-        _VC, C("upstream", "상위 (SYS.2)", "up:SYS2,SYS3", "ids", True, False),
+        _VC, *_ANALYSIS, C("upstream", "상위 (SYS.2)", "up:SYS2,SYS3", "ids", True, False),
         C("arch", "SW 컴포넌트 (SWE.2)", "down:SWE2", "ids", True, False), C("tests", "검증 TC (SWE.6)", "down:SWE6", "ids", True, False),
         _STATUS, _VER, _DOM, _SRC]),
     "SWE2": ("SW 아키텍처 (SWAD)", "04-04 SW 아키텍처, 13-51 일관성 증거", [
@@ -139,7 +151,7 @@ WORK_PRODUCTS = {
     "SYS5": ("시스템 검증 명세·결과", "08-60 검증 수단, 15-52 검증 결과", _tc_cols("SYS2", "SYS.2 요구사항")),
 }
 # attributes that are bookkeeping, not requirement content: changing them does not make downstream items Suspect
-NO_SUSPECT = {"compliance", "comment", "deviation", "compliance_owner", "customer_response", "verification_method", "tool", "discipline", "complexity_target"}
+NO_SUSPECT = {"release", "req_type", "feasibility", "tech_risk", "impact_analysis", "compliance", "comment", "deviation", "compliance_owner", "customer_response", "verification_method", "tool", "discipline", "complexity_target"}
 FIELD_ALIASES = {"asil": ["asil"], "verification_method": ["검증방법", "verification", "verificationmethod", "검증"],
                  "verification_criteria": ["검증기준", "acceptancecriteria"], "comment": ["비고", "comment"]}
 
@@ -163,7 +175,11 @@ def columns(repo, cfg: dict, stage: str) -> tuple[str, str, list[dict]]:
     if stage not in {s["id"] for s in cfg["stages"]}:
         raise KeyError(stage)
     title, info, cols = WORK_PRODUCTS.get(stage, (stage, "", [_ID, _req(), _STATUS]))
-    return title, info, [dict(c) for c in cols] + custom_columns(repo, stage) + [dict(_BY), dict(_AT)]
+    cols = [dict(c) for c in cols]
+    for c in cols:
+        if c["key"] == "release":
+            c["options"] = list(cfg.get("releases") or [])
+    return title, info, cols + custom_columns(repo, stage) + [dict(_BY), dict(_AT)]
 
 
 def _slug(label: str, taken: set[str]) -> str:

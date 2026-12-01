@@ -161,6 +161,7 @@ def state_payload(repo: Repo, cfg: dict) -> dict:
         "project": cfg["project"],
         "types": cfg["types"],
         "stages": cfg["stages"],
+        "releases": cfg.get("releases", []),
         "stage_counts": __import__("ecualm.stages", fromlist=["stage_counts"]).stage_counts(repo, cfg),
         "domain_names": cfg["domain_names"],
         "link_rules": cfg["link_rules"],
