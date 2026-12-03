@@ -13,7 +13,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import arch, assistant, changes, compliance, derive_ai, dynamic, gate, ops, rtm, reqif, schedule, sources, sup, testruns, units, workproducts
+from . import arch, assistant, changes, compliance, derive_ai, dynamic, gate, ops, releases, reuse, rtm, reqif, schedule, sources, sup, testruns, units, workproducts
 from .auth import COOKIE, ROLE_LABEL, ROLES, Auth, AuthError, is_loopback, rank
 from .audit import run_audit, suggest_links
 from .config import load_config
@@ -400,6 +400,20 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                     if f.exists():
                         return self._send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream")
                     return self._send(404, {"error": "not found"})
+                if path == "/api/releases":
+                    with LOCK:
+                        return self._send(200, releases.overview(repo, self.cfg))
+                if path == "/api/reuse":
+                    qs = urllib.parse.parse_qs(p.query)
+                    src = qs.get("project", [""])[0]
+                    if not ws.exists(src) or ws.path(src) == root:
+                        return self._send(400, {"error": "비교할 다른 프로젝트를 고르세요"})
+                    with LOCK:
+                        other = Repo(ws.path(src))
+                        try:
+                            return self._send(200, reuse.compare(repo, self.cfg, other, qs.get("scope", ["req"])[0]))
+                        finally:
+                            other.con.close()
                 if path == "/api/units":
                     with LOCK:
                         return self._send(200, units.overview(repo, self.cfg))
@@ -691,6 +705,19 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                         return self._send(200, testruns.delete_evidence(repo, int(b["id"]), who))
                     if path == "/api/compliance/set":
                         return self._send(200, compliance.set_rows(repo, cfg, b.get("ids") or [], b.get("values") or {}, user))
+                    if path == "/api/table/bulk":
+                        return self._send(200, workproducts.bulk_set(repo, cfg, b["stage"], b.get("ids") or [], b["key"], b.get("value"),
+                                                                     user, bool(b.get("only_empty", True))))
+                    if path == "/api/reuse/apply":
+                        src = b.get("project", "")
+                        if not ws.exists(src) or ws.path(src) == root:
+                            raise ValueError("비교할 다른 프로젝트를 고르세요")
+                        other = Repo(ws.path(src))
+                        try:
+                            return self._send(200, reuse.apply(repo, cfg, other, src, ws.info(src)["name"], b.get("ids") or [],
+                                                               b.get("scope", "req"), user or "reuse"))
+                        finally:
+                            other.con.close()
                     if path == "/api/table/cell":
                         return self._send(200, workproducts.set_cell(repo, cfg, b["id"], b["key"], b.get("value"), user))
                     if path == "/api/wpcol":

@@ -1067,6 +1067,70 @@ def test_units_gate_validation_state():
             pass
 
 
+def test_reuse_bulk_release():
+    """Reuse from an earlier project (same / changed / new), bulk fill of a column, release overview."""
+    from ecualm import reuse as RU, releases as RL, testruns as T, workproducts as WP
+    from ecualm.stages import derive
+    with tempfile.TemporaryDirectory() as td:
+        ra, rb = Path(td) / "a", Path(td) / "b"
+        for r in (ra, rb):
+            r.mkdir(); write_default_config(r)
+        ca, A = load_config(ra), Repo(ra); cb, B = load_config(rb), Repo(rb)
+        for x in (A, B):
+            WP.init(x); T.init(x)
+        import_document(A, ca, SAMPLES / "CRS_eLSD_ECU_rev1.0.docx", doc="CRS", rev="1.0", mode="crs")
+        derive(A, ca, "SYS1", "SYS2"); derive(A, ca, "SYS2", "SWE1"); derive(A, ca, "SWE1", "SWE6")
+        import_document(B, cb, SAMPLES / "CRS_eLSD_ECU_rev1.1.docx", doc="CRS", rev="1.1", mode="crs")
+        C = RU.compare(B, cb, A, "req")
+        S_ = C["summary"]
+        assert S_["total"] == len(B.items(type_="CRS")) and S_["same"] > 10 and S_["changed"] >= 1 and S_["same"] + S_["changed"] + S_["new"] == S_["total"]
+        same = next(r for r in C["rows"] if r["status"] == "same" and r["reusable"] >= 2)
+        chg = next(r for r in C["rows"] if r["status"] == "changed" and r["reusable"])
+        assert chg["source"]["text"] != chg["text"] and 0 < chg["similarity"] < 1 and not same["has_down"]
+        assert RU.compare(B, cb, A, "sys2")["summary"]["reusable"] < S_["reusable"] < RU.compare(B, cb, A, "req_tc")["summary"]["reusable"]
+        new = next((r for r in C["rows"] if r["status"] == "new"), None)
+        n0 = len(B.items())
+        r = RU.apply(B, cb, A, "old", "구 프로젝트", [same["id"], chg["id"]] + ([new["id"]] if new else []), "req", "kim")
+        assert len(r["created"]) == same["reusable"] + chg["reusable"] == len(B.items()) - n0 and r["by_type"]["SYS2"] >= 2
+        assert (len(r["skipped"]) == 1) == bool(new)
+        made = [B.get(i) for i in r["created"]]
+        assert all(m["status"] == "draft" and m["attrs"]["reused_from"]["project"] == "old" for m in made)
+        s2 = next(m for m in made if m["type"] == "SYS2" and any(l["dst"] == same["id"] for l in B.links(m["id"])))
+        l = next(l for l in B.links(s2["id"]) if l["dst"] == same["id"])
+        assert l["role"] == "derives" and not l["suspect"] and A.get(s2["attrs"]["reused_from"]["id"])["text"] == s2["text"]
+        assert any(l["suspect"] for l in B.links(chg["id"]) if l["dst"] == chg["id"])          # changed customer text -> review
+        sw = [m for m in made if m["type"] == "SWE1"]
+        assert sw and all(any(B.get(l["dst"])["type"] == "SYS2" for l in B.links(m["id"]) if l["src"] == m["id"]) for m in sw)
+        again = RU.apply(B, cb, A, "old", "구 프로젝트", [same["id"]], "req", "kim")
+        assert again["created"] == [] and again["skipped"][0]["id"] == same["id"]                # not copied twice
+        assert next(x for x in RU.compare(B, cb, A, "req")["rows"] if x["id"] == same["id"])["has_down"]
+        # --- bulk fill
+        ids = [m["id"] for m in made if m["type"] == "SYS2"]
+        WP.set_cell(B, cb, ids[0], "release", "SOP", "kim")
+        r = WP.bulk_set(B, cb, "SYS2", ids, "release", "B-Sample", "kim")
+        assert len(r["changed"]) == len(ids) - 1 and r["kept"] == 1 and B.get(ids[0])["attrs"]["release"] == "SOP" and B.get(ids[1])["attrs"]["release"] == "B-Sample"
+        assert len(WP.bulk_set(B, cb, "SYS2", ids, "release", "C-Sample", "kim", only_empty=False)["changed"]) == len(ids)
+        for bad in (("status", "approved"), ("text", "x"), ("release", "없는값")):
+            try:
+                WP.bulk_set(B, cb, "SYS2", ids, bad[0], bad[1], "kim"); assert False
+            except ValueError:
+                pass
+        # --- release overview
+        WP.set_cell(B, cb, ids[0], "release", "B-Sample", "kim")
+        derive(B, cb, "SYS2", "SYS5", ids=ids[:2])
+        tc = [l["src"] for l in B.links(ids[0]) if l["role"] == "verifies"]
+        for t_ in tc:
+            B.update(t_, {"attrs": {**B.get(t_)["attrs"], "result": {"status": "PASS"}}}, by="t", mark_suspect=False)
+        B.commit()
+        T.create_session(B, cb, {"name": "B 검증", "stage": "SYS5", "release": "B-Sample"}, {"username": "kim", "name": "k", "role": "engineer"})
+        O = RL.overview(B, cb)
+        by = {x["name"]: x for x in O["releases"]}
+        assert list(by)[:4] == cb["releases"] and by["B-Sample"]["total"] == 1 and by["B-Sample"]["pass"] == 1 and by["B-Sample"]["pass_pct"] == 100
+        assert by["C-Sample"]["total"] == len(ids) - 1 and by["C-Sample"]["by_type"]["SYS2"]["no_test"] + by["C-Sample"]["by_type"]["SYS2"]["tested"] == len(ids) - 1
+        assert by["B-Sample"]["sessions"][0]["name"] == "B 검증" and not by["B-Sample"]["ready"] and O["unassigned"]["total"] == len(sw)
+        A.con.close()
+
+
 if __name__ == "__main__":
     test_assistant_local_and_llm()
     test_revision_flow()
@@ -1089,4 +1153,5 @@ if __name__ == "__main__":
     test_traceability_matrix()
     test_pam40_improvements()
     test_units_gate_validation_state()
+    test_reuse_bulk_release()
     print("OK")

@@ -384,6 +384,26 @@ def set_cell(repo, cfg, item_id: str, key: str, val, user: str) -> dict:
     raise ValueError("편집할 수 없는 컬럼")
 
 
+def bulk_set(repo, cfg, stage: str, ids: list, key: str, val, user: str, only_empty: bool = True) -> dict:
+    """Write the same value into one column of many rows (release, type, owner ...). Approval is never done in bulk here."""
+    _, _, cols = columns(repo, cfg, stage)
+    col = next((c for c in cols if c["key"] == key), None)
+    if not col or not col["edit"] or col["src"] in ("core:text", "core:title", "core:status"):
+        raise ValueError("일괄 입력할 수 없는 컬럼입니다")
+    if col["type"] == "enum" and val not in ("", None) and col["options"] and val not in col["options"]:
+        raise ValueError(f"{col['label']}: {', '.join(col['options'])} 중에서 고르세요")
+    cur = {r["id"]: r["values"].get(key) for r in table(repo, cfg, stage)["rows"]}
+    empty = lambda v: v in ("", None) or (isinstance(v, str) and re.match(r"^\[.*\]$", v.strip()))
+    done, kept = [], 0
+    for i in ids:
+        if i not in cur:
+            continue
+        if only_empty and not empty(cur[i]):
+            kept += 1; continue
+        set_cell(repo, cfg, i, key, val, user); done.append(i)
+    return {"changed": done, "kept": kept, "column": col["label"]}
+
+
 def audit_findings(repo, cfg) -> list[dict]:
     out = []
     for s in cfg["stages"]:
