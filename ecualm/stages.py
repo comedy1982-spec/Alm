@@ -450,7 +450,13 @@ def _test_cases(s: dict, dom: str, dst_stage: str) -> list[dict]:
     qs = quantities(text)
     tool = {"SWE6": "CANoe/CAPL · 고장주입", "SYS5": "차량/벤치/환경 챔버", "SWE5": "SIL/TRACE32 · RTE 인터페이스",
             "SYS4": "오실로스코프/HIL", "SWE4": "GoogleTest/VectorCAST",
-            "HWE3": "오실로스코프·파워서플라이·전자부하", "HWE4": "환경 챔버·EMC 챔버·HIL"}[dst_stage]
+            "HWE3": "오실로스코프·파워서플라이·전자부하", "HWE4": "환경 챔버·EMC 챔버·HIL",
+            "VAL1": "실차 · 고객 사용 환경"}.get(dst_stage, "")
+    if dst_stage == "VAL1":      # validation: one measure per stakeholder requirement, in the intended use environment
+        return [{"title": f"{s['attrs'].get('native_id') or s['id']} 사용 환경 확인",
+                 "text": f"[밸리데이션] {text} — 통합된 제품을 의도된 사용 환경(실차·고객 조건)에서 운용해 이해관계자의 기대를 충족하는지 확인한다.",
+                 "attrs": {"kind": "nominal", "tool": tool, "pre_condition": "릴리스 후보 SW/HW, 대표 차량 또는 고객 지정 환경",
+                           "expected": "고객 요구사항에 기술된 사용 목적 달성", "pass_criteria": "고객(또는 대리인) 확인"}}]
     if dst_stage == "HWE3" and s["type"] == "HWE2":
         out = [{"title": f"{s['id']} 설계 검증",
                 "text": f"[설계검증] {s['title']}: 전원·인터페이스의 전기적 특성(전압 레벨, 타이밍, 부하)을 측정하여 설계값 이내인지 확인한다.",

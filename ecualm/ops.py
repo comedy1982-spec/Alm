@@ -41,12 +41,21 @@ def create_item(repo: Repo, cfg: dict, typ: str, text: str, domain: str | None =
 
 
 def edit_item(repo: Repo, cfg: dict, item_id: str, text: str | None = None, status: str | None = None,
-              custom: dict | None = None, user: str = "", attrs: dict | None = None, suspect: bool | None = None) -> dict:
+              custom: dict | None = None, user: str = "", attrs: dict | None = None, suspect: bool | None = None,
+              gate: bool = True) -> dict:
     cur = repo.get(item_id)
     if not cur:
         raise KeyError(item_id)
     changes = {}
     content_changed = False
+    only_status = False
+    if status == "approved" and cur["status"] != "approved":
+        only_status = text is None and not custom         # the approval itself is not a change of content
+        if gate:
+            from .gate import GateError, check
+            bl = check(repo, cfg, item_id)
+            if bl:
+                raise GateError(item_id, bl)
     if text is not None and text != cur["text"]:
         an = Analyzer(cfg)
         new_attrs = dict(cur["attrs"])
@@ -63,7 +72,7 @@ def edit_item(repo: Repo, cfg: dict, item_id: str, text: str | None = None, stat
         a = changes.get("attrs", dict(cur["attrs"]))
         a.update(attrs)
         changes["attrs"] = a
-        content_changed = True
+        content_changed = not only_status
     if custom:
         a = changes.get("attrs", dict(cur["attrs"]))
         a["custom"] = {**a.get("custom", {}), **custom}

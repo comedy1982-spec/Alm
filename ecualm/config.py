@@ -33,6 +33,7 @@ DEFAULT_CONFIG: dict = {
         "SWE4_TC": {"prefix": "SWE4-TC", "name": "SW Unit Test Case",     "aspice": "SWE.4", "polarion": "swUnitTestCase",      "requirement": False},
         "SWE5_TC": {"prefix": "SWE5-TC", "name": "SW Integration TC",     "aspice": "SWE.5", "polarion": "swIntTestCase",       "requirement": False},
         "SWE6_TC": {"prefix": "SWE6-TC", "name": "SW Verification TC",    "aspice": "SWE.6", "polarion": "swTestCase",          "requirement": False},
+        "VAL_TC":  {"prefix": "VAL-TC",  "name": "Validation Measure",    "aspice": "VAL.1", "polarion": "validationTestCase",  "requirement": False},
         "SYS4_TC": {"prefix": "SYS4-TC", "name": "System Integration TC", "aspice": "SYS.4", "polarion": "sysIntTestCase",      "requirement": False},
         "SYS5_TC": {"prefix": "SYS5-TC", "name": "System Verification TC","aspice": "SYS.5", "polarion": "sysTestCase",         "requirement": False},
         # Document structure items (keep the document readable like a LiveDoc)
@@ -65,6 +66,7 @@ DEFAULT_CONFIG: dict = {
         {"src": "SWE6_TC", "role": "verifies",   "dst": ["SWE1"]},
         {"src": "SYS4_TC", "role": "verifies",   "dst": ["SYS3", "HSI", "IF"]},
         {"src": "SYS5_TC", "role": "verifies",   "dst": ["SYS2"]},
+        {"src": "VAL_TC",  "role": "verifies",   "dst": ["CRS"]},
         {"src": "*",       "role": "refers",     "dst": ["FIG", "TBL"]},
         {"src": "*",       "role": "relates",    "dst": ["*"]},
     ],
@@ -100,6 +102,8 @@ DEFAULT_CONFIG: dict = {
         {"id": "HWE4", "aspice": "HWE.4", "name": "HW 요구사항 대비 검증","short": "HWQT", "types": ["HWE4_TC"],       "next": [],                       "side": "verify", "verifies": "HWE1"},
         {"id": "SYS4", "aspice": "SYS.4", "name": "시스템 통합·통합 검증","short": "SIT",  "types": ["SYS4_TC"],       "next": [],                       "side": "verify", "verifies": "SYS3"},
         {"id": "SYS5", "aspice": "SYS.5", "name": "시스템 검증",         "short": "SYT",  "types": ["SYS5_TC"],       "next": [],                       "side": "verify", "verifies": "SYS2"},
+        # VAL.1: is the integrated product fit for its intended use, judged against the stakeholder requirements
+        {"id": "VAL1", "aspice": "VAL.1", "name": "밸리데이션",          "short": "VAL",  "types": ["VAL_TC"],        "next": [],                       "side": "verify", "verifies": "SYS1"},
     ],
     # Section names used when a stage document is laid out by domain (PAM 4.0 structure)
     "domain_names": {"PWR": "전원·운용 모드", "MOT": "모터 제어·캘리브레이션", "COM": "통신", "DIAG": "진단", "SAFE": "기능 안전·고장 검출",
@@ -128,6 +132,11 @@ DEFAULT_CONFIG: dict = {
     },
     # Releases a requirement can be assigned to (SYS.2 / SWE.1 / HWE.1: prioritise per release)
     "releases": ["A-Sample", "B-Sample", "C-Sample", "SOP"],
+    # What must hold before an item may be set to "approved" (CL2: review and approval criteria).
+    # A manager can still approve with a recorded reason. Remove a rule, or set enabled=false, to relax.
+    "approval_gate": {"enabled": True, "rules": ["audit_error", "required", "suspect", "links_reviewed", "open_findings"]},
+    # SWE.4: which verification measures every unit needs, and the coverage it has to reach (%)
+    "unit_verification": {"required": ["static", "review", "test"], "coverage": {"statement": 100, "branch": 80}},
     # SYS.2 domains whose requirements are refined into HW requirements (derive SYS2 → HWE1).
     # A requirement also qualifies when it contains one of hwe1_keywords. MECH/MFG stay at SYS.2.
     "hwe1_domains": ["PWR", "SAFE", "ENV", "HSI"],

@@ -145,6 +145,10 @@ def run_audit(repo: Repo, cfg: dict) -> dict:
     for f in sup_findings(repo, cfg):      # SUP.9 / SUP.10 records: overdue, open safety problems, CR without impact
         add(f["sev"], f["rule"], f["item"], f["msg"], f["related"])
 
+    from .units import audit_findings as unit_findings
+    for f in unit_findings(repo, cfg):     # SWE.4: units whose verification measures failed or are incomplete
+        add(f["sev"], f["rule"], f["item"], f["msg"], f["related"])
+
     from .dynamic import audit_findings as dyn_findings
     for f in dyn_findings(repo, cfg):      # architecture without a dynamic view
         add(f["sev"], f["rule"], f["item"], f["msg"], f["related"])

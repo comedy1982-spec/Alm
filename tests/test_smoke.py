@@ -23,7 +23,7 @@ def test_revision_flow():
         timeout_req = next(i for i in repo.items(type_="SWE1") if i["attrs"].get("native_id") == "REQ-COM-002")
         tc = ops.create_item(repo, cfg, "SWE6_TC", "300ms 경과 후 Timeout 판정 확인", domain="COM", doc="SRS")
         ops.link(repo, cfg, tc["id"], "verifies", timeout_req["id"])
-        ops.edit_item(repo, cfg, timeout_req["id"], status="approved")
+        ops.edit_item(repo, cfg, timeout_req["id"], status="approved", gate=False)
 
         b = import_document(repo, cfg, SAMPLES / "SRS_BLDC_revB.docx", doc="SRS", rev="B")
         assert timeout_req["id"] in b["modified"]            # same ID kept, change detected
@@ -321,7 +321,7 @@ def test_work_product_tables():
         assert repo.get(swe["id"])["attrs"]["spec"]["timing"] == "10 ms"
         assert repo.get(swe["id"])["attrs"]["spec"].get("output") is not None    # sibling keys kept
         # audit: approved item with missing required columns -> warn
-        ops.edit_item(repo, cfg, row["id"], status="approved", user="t")
+        ops.edit_item(repo, cfg, row["id"], status="approved", user="t", gate=False)
         f = [x for x in run_audit(repo, cfg)["findings"] if x["rule"] == "wp_required" and x["item"] == row["id"]]
         assert f and f[0]["sev"] == "warn"
         out = W.export_xlsx(repo, cfg, "SYS2", root / "t.xlsx")
@@ -981,6 +981,92 @@ def test_pam40_improvements():
         assert c["kind"] == "COM" and c["status"] == "sent"
 
 
+def test_units_gate_validation_state():
+    """SWE.3/4 unit verification, approval criteria with recorded exception, VAL.1 as a stage."""
+    from ecualm import gate as G, units as UN, testruns as T, sup as SP, workproducts as WP
+    from ecualm.stages import derive
+    from ecualm.gate import GateError
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td); write_default_config(root)
+        cfg, repo = load_config(root), Repo(root); T.init(repo); SP.init(repo); WP.init(repo)
+        import_document(repo, cfg, SAMPLES / "CRS_eLSD_ECU_rev1.0.docx", doc="CRS", rev="1.0", mode="crs")
+        derive(repo, cfg, "SYS1", "SYS2")
+        # --- approval criteria
+        s2 = repo.items(type_="SYS2")[0]
+        try:
+            ops.edit_item(repo, cfg, s2["id"], status="approved", user="kim"); assert False
+        except GateError as e:
+            rules = {b["rule"] for b in e.blockers}
+            assert "required" in rules and "links_reviewed" in rules and e.item_id == s2["id"]
+        assert repo.get(s2["id"])["status"] != "approved"
+        r = G.approve(repo, cfg, [s2["id"]], "kim", "engineer")
+        assert r["approved"] == [] and r["blocked"][0]["id"] == s2["id"]
+        try:
+            G.approve(repo, cfg, [s2["id"]], "kim", "engineer", "급함"); assert False
+        except PermissionError:
+            pass
+        r = G.approve(repo, cfg, [s2["id"]], "pm", "manager", "릴리스 배정은 CCB 후 확정")
+        ov = repo.get(s2["id"])["attrs"]["approval_override"]
+        assert r["approved"] == [s2["id"]] and ov["by"] == "pm" and ov["reason"].startswith("릴리스") and ov["unmet"]
+        assert not [l for l in repo.links() if l["dst"] == s2["id"] and l["suspect"]]        # approving is not a content change
+        # fill what is missing -> the normal path works
+        s3 = repo.items(type_="SYS2")[1]
+        t = WP.table(repo, cfg, "SYS2"); row = next(x for x in t["rows"] if x["id"] == s3["id"])
+        cols = {c["key"]: c for c in t["columns"]}
+        for k in row["missing"]:
+            c = cols[k]
+            if c["edit"]:
+                WP.set_cell(repo, cfg, s3["id"], k, (c.get("options") or ["값"])[0] if c["type"] == "enum" else "1" if c["type"] == "num" else "값", "kim")
+        repo.review_links([(l["src"], l["role"], l["dst"]) for l in repo.links(s3["id"]) if l["src"] == s3["id"]], "kim"); repo.commit()
+        left = G.check(repo, cfg, s3["id"])
+        assert not [b for b in left if b["rule"] in ("links_reviewed", "suspect")], left
+        pr = SP.create(repo, cfg, "PR", {"title": "문제", "items": [{"id": s3["id"], "role": next(iter(SP.KINDS["PR"]["item_roles"]))}],
+                                         "fields": {f["key"]: (f["options"][0] if f["options"] else "x") for f in SP.KINDS["PR"]["fields"] if f["required"]}},
+                       {"username": "kim", "name": "k", "role": "engineer"})
+        assert any(b["rule"] == "open_findings" and pr["id"] in b["msg"] for b in G.check(repo, cfg, s3["id"]))
+        cfg2 = dict(cfg, approval_gate={"enabled": False})
+        assert G.check(repo, cfg2, s3["id"]) == [] and ops.edit_item(repo, cfg2, s3["id"], status="approved")["status"] == "approved"
+        # --- VAL.1 is a stage: measures derived from the customer requirements, sessions and tables work
+        assert next(s for s in cfg["stages"] if s["id"] == "VAL1")["verifies"] == "SYS1"
+        crs = repo.items(type_="CRS")
+        d = derive(repo, cfg, "SYS1", "VAL1", ids=[c["id"] for c in crs[:3]])
+        vt = repo.items(type_="VAL_TC")
+        assert len(d["created"]) == 3 == len(vt) and vt[0]["id"].startswith("VAL-TC") and "밸리데이션" in vt[0]["text"]
+        assert WP.table(repo, cfg, "VAL1")["rows"][0]["values"]["verifies"][0]["id"] in {c["id"] for c in crs[:3]}
+        se = T.create_session(repo, cfg, {"name": "고객 시승", "stage": "VAL1"}, {"username": "kim", "name": "k", "role": "engineer"})
+        assert se["counts"]["total"] == 3 and T.coverage(repo, cfg, se)["target"].startswith("SYS.1")
+        # --- units
+        derive(repo, cfg, "SYS2", "SWE1"); derive(repo, cfg, "SWE1", "SWE2"); derive(repo, cfg, "SWE2", "SWE3")
+        O = UN.overview(repo, cfg)
+        assert O["kpi"]["total"] == len(repo.items(type_="SWE3")) > 0 and O["kpi"]["none"] == O["kpi"]["total"]
+        u = O["rows"][0]
+        assert u["components"] and u["verdict"] == "none" and "유닛 TC 없음" in u["gaps"]
+        derive(repo, cfg, "SWE3", "SWE4", ids=[u["id"]])
+        tcs = [l["src"] for l in repo.links(u["id"]) if l["role"] == "verifies"]
+        try:
+            UN.record(repo, cfg, u["id"], {"static": {"result": "FAIL"}}, "kim"); assert False
+        except ValueError:
+            pass
+        r = UN.record(repo, cfg, u["id"], {"static": {"result": "PASS", "tool": "Polyspace"}, "review": {"result": "PASS", "tool": "RV-1"},
+                                           "coverage": {"statement": "100", "branch": "75.5"}, "complexity": "8"}, "kim")
+        assert r["state"]["static"] == "PASS" and r["verdict"] == "failed" and any("branch" in g for g in r["gaps"])
+        assert not [l for l in repo.links() if l["dst"] == u["id"] and l["suspect"]]
+        assert any(f["rule"] == "unit_verif_fail" and f["item"] == u["id"] for f in run_audit(repo, cfg)["findings"])
+        r = UN.record(repo, cfg, u["id"], {"coverage": {"statement": 100, "branch": 90}}, "kim")
+        assert r["verdict"] == "partial" and r["tests"]["total"] == len(tcs) and r["verif"]["static"]["tool"] == "Polyspace"
+        for t_ in tcs:
+            repo.update(t_, {"attrs": {**repo.get(t_)["attrs"], "result": {"status": "PASS"}}}, by="t", mark_suspect=False)
+        repo.commit()
+        O = UN.overview(repo, cfg); r = next(x for x in O["rows"] if x["id"] == u["id"])
+        assert r["verdict"] == "verified" and r["gaps"] == [] and O["kpi"]["verified"] == 1 and O["kpi"]["by_measure"]["test"] == 1
+        r = UN.record(repo, cfg, u["id"], {"complexity": 25}, "kim")
+        assert r["verdict"] == "failed" and any("복잡도" in g for g in r["gaps"])
+        try:
+            UN.record(repo, cfg, crs[0]["id"], {}, "kim"); assert False
+        except ValueError:
+            pass
+
+
 if __name__ == "__main__":
     test_assistant_local_and_llm()
     test_revision_flow()
@@ -1002,4 +1088,5 @@ if __name__ == "__main__":
     test_sys2_derivation_ai_mode()
     test_traceability_matrix()
     test_pam40_improvements()
+    test_units_gate_validation_state()
     print("OK")

@@ -327,6 +327,9 @@ svg.dyn .da{stroke:var(--ink);stroke-width:1.5;fill:none}
 svg.dyn .dh{fill:var(--ink)}
 svg.dyn .dt{font-size:12px;fill:var(--ink);pointer-events:none}
 svg.dyn .dt.b{font-weight:600}
+svg.dyn .dt.sl{font-size:11.5px;paint-order:stroke;stroke:var(--panel);stroke-width:4px;stroke-linejoin:round}
+svg.dyn .ds{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.2}
+svg.dyn .ds.in{fill:none}
 svg.dyn .dt.m{fill:var(--muted);font-size:11px}
 .dstate{display:inline-block;padding:2px 10px;border-radius:12px;border:1px solid var(--accent);background:var(--accent-soft);font-size:12.5px}
 .chip.rvd[data-unrv]{cursor:pointer}
@@ -705,7 +708,7 @@ table.hm td.over{background:var(--err-soft)!important;color:var(--err);font-weig
   <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" type="button" id="tsClose">취소</button><button class="btn primary" type="submit" id="tsGo">세션 만들기</button></div></form>
 </dialog>
 <dialog id="dlgForm" style="width:min(520px,96vw)">
-  <form id="fmForm" class="pf"><h3 style="margin:0 0 4px" id="fmTitle"></h3><div class="muted" style="font-size:12.5px" id="fmDesc"></div>
+  <form id="fmForm" class="pf"><h3 style="margin:0 0 4px" id="fmTitle"></h3><div class="muted" style="font-size:12.5px;white-space:pre-line" id="fmDesc"></div>
   <div id="fmBody"></div>
   <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" type="button" id="fmClose">취소</button><button class="btn primary" type="submit" id="fmOk">확인</button></div></form>
 </dialog>
@@ -841,6 +844,7 @@ async function api(path, body){
   const j=await r.json().catch(()=>({}));
   if(r.status===401&&j.login){ ME=null; showLogin({}); }
   if(r.status===403&&j.must_change){ openPw(true); }
+  if(r.status===409&&j.gate){ gateDlg(j.gate); throw new Error(`${j.gate.id} 승인 기준 미충족 ${j.gate.blockers.length}건`); }
   if(!r.ok) throw new Error(j.error||r.status); return j;
 }
 async function load(){
@@ -871,7 +875,7 @@ function goStage(sid){view={kind:'stage',sid};stageTab=S.stageById[sid]?.canvas&
 function render(){
   renderStrip();
   $('#main').classList.toggle('full', view.kind!=='stage'||stageTab!=='doc');
-  $('#content').style.maxWidth=(view.kind==='wb'||view.kind==='rtm'||view.kind==='plan'||view.kind==='tests'||view.kind==='sup'||view.kind==='changes'||view.kind==='source'||(view.kind==='stage'&&(stageTab==='canvas'||stageTab==='table'||stageTab==='cm')))?'none':'';
+  $('#content').style.maxWidth=(view.kind==='wb'||view.kind==='rtm'||view.kind==='plan'||view.kind==='tests'||view.kind==='sup'||view.kind==='changes'||view.kind==='source'||(view.kind==='stage'&&(stageTab==='canvas'||stageTab==='table'||stageTab==='cm'||stageTab==='units')))?'none':'';
   ({home:viewHome,rtm:viewRtm,stage:viewStage,audit:viewAudit,history:viewHistory,wb:viewWorkbench,plan:viewPlan,tests:viewTests,sup:viewSup,changes:viewChanges,source:viewSource})[view.kind]();
   if(STATIC){$('#btnImport').style.display='none';$('#btnXlsx').style.display='none';$('#btnAi').style.display='none';$('#btnPlan').style.display='none';$('#btnTests').style.display='none';$('#btnSup').style.display='none';}
   else if(ME&&ME.role==='viewer'){$('#btnImport').style.display='none';}
@@ -984,7 +988,7 @@ function viewStage(){
   const st=S.stageById[view.sid]; const c=S.stage_counts[st.id]; const its=stageItems(st.id);
   const prev=S.stages.filter(s=>s.next.includes(st.id)||(st.verifies&&s.id===st.verifies));
   const nexts=[...st.next, ...S.stages.filter(s=>s.verifies===st.id).map(s=>s.id)];
-  const tabs=[['doc','라이브 문서'],['table','표'],...(st.id==='SYS1'?[['cm','컴플라이언스']]:[]),...(st.canvas?[['canvas','블록도'],['dyn','동적 뷰']]:[]),['board','리뷰 보드'],['trace','추적'],['quality','품질']];
+  const tabs=[['doc','라이브 문서'],['table','표'],...(st.id==='SYS1'?[['cm','컴플라이언스']]:[]),...(st.canvas?[['canvas','블록도'],['dyn','동적 뷰']]:[]),...(st.id==='SWE3'||st.id==='SWE4'?[['units','유닛 검증']]:[]),['board','리뷰 보드'],['trace','추적'],['quality','품질']];
   if(stageTab==='canvas'&&!st.canvas) stageTab='doc';
   if(stageTab==='cm'&&st.id!=='SYS1') stageTab='doc';
   $('#content').innerHTML=`<div class="bar"><div><h1>${esc(st.aspice)} ${esc(st.name)}</h1><div class="sub">${c.total}건 · 승인 ${c.status.approved||0} · 초안 ${c.status.draft||0}${c.suspect?` · <span style="color:var(--err)">Suspect ${c.suspect}</span>`:''}</div></div><span class="spacer"></span>
@@ -995,7 +999,7 @@ function viewStage(){
   $('#content').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{stageTab=b.dataset.tab;render();});
   $('#content').querySelectorAll('[data-dv]').forEach(b=>b.onclick=()=>{const [f,t]=b.dataset.dv.split('|');openDerive(f,[t]);});
   if($('#dvOpen')) $('#dvOpen').onclick=()=>openDerive(st.id,nexts);
-  ({doc:stageDoc,table:stageTable,cm:stageCompliance,canvas:stageCanvas,dyn:stageDyn,board:stageBoard,trace:stageTrace,quality:stageQuality})[stageTab](st,its);
+  ({doc:stageDoc,table:stageTable,cm:stageCompliance,canvas:stageCanvas,dyn:stageDyn,units:stageUnits,board:stageBoard,trace:stageTrace,quality:stageQuality})[stageTab](st,its);
 }
 async function stageDoc(st,its){
   const body=$('#stageBody');
@@ -1036,7 +1040,8 @@ function stageBoard(st,its){
   const act=async(fn,m)=>{try{await fn();await load();toast(m);}catch(e){toast(e.message);}};
   $('#stageBody').querySelectorAll('[data-st]').forEach(b=>b.onclick=ev=>{ev.stopPropagation();const [id,s]=b.dataset.st.split('|');act(()=>api('/api/item/'+encodeURIComponent(id),{status:s}),`${id} → ${s}`);});
   $('#stageBody').querySelectorAll('[data-clr]').forEach(b=>b.onclick=ev=>{ev.stopPropagation();act(()=>api('/api/link/clear-suspect',{src:b.dataset.clr}),'Suspect 해제');});
-  if($('#apAll')) $('#apAll').onclick=()=>act(async()=>{for(const i of by.review) await api('/api/item/'+encodeURIComponent(i.id),{status:'approved'});},'일괄 승인');
+  if($('#apAll')) $('#apAll').onclick=async()=>{ try{ const r=await api('/api/approve',{ids:by.review.map(i=>i.id)}); await load();
+      if(r.blocked.length) gateDlg({ids:r.blocked.map(x=>x.id),blockers:r.blocked.flatMap(x=>x.blockers.map(b=>({...b,msg:`${x.id} — ${b.msg}`}))),done:r.approved.length}); else toast(`${r.approved.length}건 승인`); }catch(e){ toast(e.message); } };
 }
 function stageTrace(st,its){
   const pairs=[];
@@ -1131,6 +1136,47 @@ function nodeHTML(n,p,ro){
     <div class="nb">${c.PASS?`<span class="res PASS" title="PASS ${c.PASS}건">✓ ${c.PASS}</span>`:''}${c.FAIL?`<span class="res FAIL" title="FAIL ${c.FAIL}건">✕ ${c.FAIL}</span>`:''}${c.other?`<span class="res" title="결과 없음 ${c.other}건">○ ${c.other}</span>`:''}${!v.length?'<span class="res" title="검증 TC 없음">TC 없음</span>':''}${sw?`<span class="chip" title="이 블록을 제어하는 SW (controls)">SW ${sw}</span>`:''}</div>
     ${ro?'':`<button class="port" data-port="${esc(n.id)}" aria-label="${esc(n.id)} 에서 인터페이스 연결" title="다른 블록으로 끌어 인터페이스 연결"></button>`}</div>`;
 }
+// ---------------- approval criteria: what is still missing, and a recorded exception for managers ----------------
+async function gateDlg(g){
+  const ids=g.ids||[g.id], pm=atLeast('manager'), list=g.blockers.slice(0,14).map(b=>`• [${b.label}] ${b.msg}`).join('\n')+(g.blockers.length>14?`\n… 외 ${g.blockers.length-14}건`:'');
+  const v=await formDlg({title:`승인 기준 미충족 — ${ids.length>1?ids.length+'건':ids[0]}`,desc:(g.done?`${g.done}건은 승인했습니다. 아래 항목은 기준을 채워야 승인됩니다.\n\n`:'승인하려면 아래를 먼저 해결하세요.\n\n')+list+(pm?'\n\n사유를 남기면 기준 예외로 승인할 수 있습니다. 사유와 미충족 기준은 이력에 남습니다.':'\n\n기준 예외 승인은 PM 이상만 할 수 있습니다.'),
+    ok:pm?'기준 예외로 승인':'확인',fields:pm?[{k:'reason',label:'예외 승인 사유',type:'textarea',ph:'예: 릴리스 배정은 다음 CCB 에서 확정 — 내용 검토는 완료'}]:[]});
+  if(!v||!pm) return; if(!(v.reason||'').trim()){ toast('사유를 적어야 예외 승인할 수 있습니다'); return; }
+  try{ const r=await api('/api/approve',{ids,reason:v.reason}); await load(); toast(`기준 예외로 ${r.approved.length}건 승인`); }catch(e){ toast(e.message); }
+}
+// ---------------- SW units: detailed design and unit verification side by side (SWE.3 / SWE.4) ----------------
+async function stageUnits(st){
+  const body=$('#stageBody'); $('#left').innerHTML=''; body.innerHTML='<div class="muted">불러오는 중…</div>';
+  let U; try{ U=await api('/api/units'); }catch(e){ body.innerHTML=`<div class="empty">${esc(e.message)}</div>`; return; }
+  const K=U.kpi, can=!STATIC&&atLeast('engineer'), req=U.settings.required, cov=U.settings.coverage;
+  if(!U.rows.length){ body.innerHTML='<div class="empty"><b>SW 유닛이 아직 없습니다</b>SWE.2 SW 아키텍처에서 SWE.3 로 전개하면 컴포넌트별 유닛이 만들어집니다.</div>'; return; }
+  const rc=r=>r==='PASS'?'<span class="chip approved">PASS</span>':r==='FAIL'?'<span class="chip err">FAIL</span>':'<span class="chip">—</span>';
+  const who=x=>x&&x.by?`<div class="muted" style="font-size:11px">${esc(x.tool||'')}${x.tool?' · ':''}${esc(x.by)} ${fmtT(x.at)}</div>`:'';
+  const vc={verified:'approved',failed:'err',partial:'review',none:''};
+  body.innerHTML=`<div class="cards"><div class="card"><b>${K.total}</b>SW 유닛</div><div class="card ${K.designed<K.total?'warn':''}"><b>${K.designed}/${K.total}</b>상세설계 (파일·시그니처)</div><div class="card ${K.verified===K.total?'ok':''}"><b>${K.verified}</b>검증 완료</div><div class="card ${K.failed?'err':''}"><b>${K.failed}</b>불합격</div><div class="card"><b>${K.partial}</b>진행 중</div><div class="card ${K.none?'warn':''}"><b>${K.none}</b>미착수</div></div>
+   <p class="muted" style="font-size:12.5px;margin:-6px 0 12px">유닛마다 필요한 검증 수단: <b>${req.map(m=>esc(U.measures[m])).join(' · ')}</b> · 커버리지 목표 ${Object.entries(cov).map(([k,v])=>`${k} ${v}%`).join(', ')||'없음'} (alm.json 의 unit_verification 에서 바꿉니다). 유닛 테스트 결과는 SWE.4 TC 의 실행 결과에서 옵니다.</p>
+   <div class="row" style="margin-bottom:10px"><input id="unQ" placeholder="검색 (유닛, 파일)" style="max-width:320px"><label style="display:flex;gap:6px;align-items:center;color:var(--ink);font-size:13px"><input type="checkbox" id="unGap" style="width:auto"> 검증이 끝나지 않은 유닛만</label></div>
+   <div style="overflow-x:auto"><table class="list" id="unT"></table></div>`;
+  const draw=()=>{ const q=$('#unQ').value.toLowerCase(), gap=$('#unGap').checked;
+    const rows=U.rows.filter(r=>(!gap||r.verdict!=='verified')&&(!q||(r.id+' '+r.title+' '+r.file).toLowerCase().includes(q)));
+    $('#unT').innerHTML=`<tr><th>유닛</th><th>상위 컴포넌트</th><th>정적 분석</th><th>코드 리뷰</th><th>유닛 테스트</th><th>커버리지</th><th>복잡도</th><th>판정</th>${can?'<th></th>':''}</tr>`+rows.map(r=>{const v=r.verif,t=r.tests,c=v.coverage||{};
+      return `<tr><td style="min-width:220px"><span class="id" data-open="${esc(r.id)}" style="--c:${tcolor('SWE3')};cursor:pointer">${esc(r.id)}</span> <b>${esc(r.title)}</b><div class="muted mono" style="font-size:11.5px">${esc(r.file||'소스 파일 미정')} ${r.signature?'· '+esc(r.signature):''}</div>${r.gaps.length&&r.verdict!=='verified'?`<div style="font-size:11.5px;color:var(--warn)">${esc(r.gaps.slice(0,3).join(' · '))}${r.gaps.length>3?' …':''}</div>`:''}</td>
+        <td>${r.components.map(x=>`<span class="id" data-open="${esc(x)}" style="--c:${tcolor('SWE2')};cursor:pointer" title="${esc(S.byId[x]?.title||'')}">${esc(x)}</span>`).join(' ')||'<span class="chip err">미연결</span>'}</td>
+        <td>${rc(v.static?.result)}${v.static?.note?`<div class="muted" style="font-size:11.5px">${esc(v.static.note.slice(0,60))}</div>`:''}${who(v.static)}</td><td>${rc(v.review?.result)}${v.review?.note?`<div class="muted" style="font-size:11.5px">${esc(v.review.note.slice(0,60))}</div>`:''}${who(v.review)}</td>
+        <td>${t.total?`<span class="chip ${t.fail?'err':t.pass===t.total?'approved':''}">${t.pass}/${t.total} PASS</span>${t.fail?` <span class="chip err">FAIL ${t.fail}</span>`:''}`:'<span class="chip warn">TC 없음</span>'}</td>
+        <td class="mono" style="font-size:12px">${Object.keys(cov).map(k=>`<div style="color:${c[k]==null?'var(--muted)':c[k]<cov[k]?'var(--err)':'var(--ok)'}">${k.slice(0,4)} ${c[k]==null?'—':c[k]+'%'}</div>`).join('')||'—'}</td>
+        <td class="mono" style="font-size:12px">${v.complexity==null?'—':`<span style="color:${r.complexity_target!=null&&r.complexity_target!==''&&v.complexity>r.complexity_target?'var(--err)':'inherit'}">${v.complexity}</span>`}${r.complexity_target!=null&&r.complexity_target!==''?` <span class="muted">/ ${esc(r.complexity_target)}</span>`:''}</td>
+        <td><span class="chip ${vc[r.verdict]}">${esc(U.verdicts[r.verdict])}</span></td>${can?`<td><button class="btn sm" data-un="${esc(r.id)}">결과 기록</button></td>`:''}</tr>`;}).join('')||`<tr><td colspan="9" class="muted">조건에 맞는 유닛이 없습니다</td></tr>`;
+    bindOpen($('#unT'));
+    $('#unT').querySelectorAll('[data-un]').forEach(b=>b.onclick=async ev=>{ ev.stopPropagation(); const r=U.rows.find(x=>x.id===b.dataset.un), v=r.verif, RS=[['','(미실시)'],['PASS','PASS'],['FAIL','FAIL']];
+      const f=await formDlg({title:`${r.id} ${r.title} — 유닛 검증 결과`,desc:'유닛 테스트의 PASS/FAIL 은 SWE.4 TC 실행 결과에서 자동으로 옵니다. 여기에는 정적 분석·코드 리뷰 결과와 측정값을 적습니다.',ok:'저장',fields:[
+        {k:'s_r',label:'정적 분석 결과',type:'select',value:v.static?.result||'',options:RS},{k:'s_t',label:'정적 분석 도구 · 규칙 세트',value:v.static?.tool||'',ph:'예: Polyspace · MISRA C:2012'},{k:'s_n',label:'정적 분석 지적 · 예외',type:'textarea',value:v.static?.note||''},
+        {k:'r_r',label:'코드 리뷰 결과',type:'select',value:v.review?.result||'',options:RS},{k:'r_t',label:'리뷰어 · 회의록',value:v.review?.tool||'',ph:'예: 김OO, 리뷰 회의록 RV-012'},{k:'r_n',label:'코드 리뷰 지적',type:'textarea',value:v.review?.note||''},
+        ...Object.keys(cov).map(k=>({k:'c_'+k,label:`${k} 커버리지 (%) — 목표 ${cov[k]}`,type:'number',value:v.coverage?.[k]??''})),{k:'cx',label:`측정 복잡도 (cyclomatic)${r.complexity_target!=null&&r.complexity_target!==''?' — 목표 '+r.complexity_target:''}`,type:'number',value:v.complexity??''}]});
+      if(!f) return; const cv={}; Object.keys(cov).forEach(k=>cv[k]=f['c_'+k]);
+      try{ await api('/api/units/record',{id:r.id,static:{result:f.s_r,tool:f.s_t,note:f.s_n},review:{result:f.r_r,tool:f.r_t,note:f.r_n},coverage:cv,complexity:f.cx}); toast('저장했습니다'); await load(); }catch(e){ toast(e.message); } }); };
+  $('#unQ').oninput=draw; $('#unGap').onchange=draw; draw();
+}
 // ---------------- dynamic view: sequence and state scenarios of an architecture ----------------
 const svgT=t=>esc(t.length>30?t.slice(0,29)+'…':t);
 function dynSeq(P){
@@ -1141,8 +1187,23 @@ function dynSeq(P){
     else{const d=b>a?-6:6; g+=`<line x1="${a}" y1="${y}" x2="${b+d}" y2="${y}" class="da" marker-end="url(#dah)"/><text x="${(a+b)/2}" y="${y-7}" text-anchor="middle" class="dt">${svgT(lbl)}</text>${s.extra?`<text x="${(a+b)/2}" y="${y+14}" text-anchor="middle" class="dt m">[${svgT(s.extra)}]</text>`:''}`;}});
   return `<svg class="dyn" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="시퀀스 다이어그램"><defs><marker id="dah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="dh"/></marker></defs>${g}</svg>`;
 }
+function dynStateSvg(P){
+  const ps=P.participants, n=ps.length, hw=62, hh=17, W=Math.max(520,Math.min(900,n*150)), H=Math.max(240,n<=2?200:n*58), cx=W/2, cy=H/2+6, rx=W/2-hw-40, ry=H/2-hh-34;
+  const pos={}; ps.forEach((p,i)=>{const a=-Math.PI/2+i*2*Math.PI/n; pos[p.key]=n===1?[cx,cy]:[cx+rx*Math.cos(a),cy+ry*Math.sin(a)];});
+  const clip=(c,t)=>{const dx=t[0]-c[0],dy=t[1]-c[1],k=Math.min(Math.abs(dx)<1e-6?1e9:hw/Math.abs(dx),Math.abs(dy)<1e-6?1e9:hh/Math.abs(dy));return [c[0]+dx*k,c[1]+dy*k];};
+  const seen={}; let g='';
+  P.steps.forEach((s,i)=>{const a=pos[s.from], b=pos[s.to], key=s.from+'>'+s.to, k=(seen[key]=(seen[key]||0)+1), lbl=(s.msg||'')+(s.extra?` [${s.extra}]`:'');
+    if(s.from===s.to){ const x=a[0], y=a[1]-hh, r=16+k*6; g+=`<path d="M${x-14} ${y} C ${x-r-14} ${y-r*2.2}, ${x+r+14} ${y-r*2.2}, ${x+14} ${y}" class="da" marker-end="url(#dsh)"/><text x="${x}" y="${y-r*1.7-2}" text-anchor="middle" class="dt sl">${svgT(lbl)}</text>`; return; }
+    const mx=(a[0]+b[0])/2, my=(a[1]+b[1])/2, dx=b[0]-a[0], dy=b[1]-a[1], L=Math.hypot(dx,dy)||1, off=22+(k-1)*20, c=[mx-dy/L*off, my+dx/L*off], p0=clip(a,c), p1=clip(b,c);
+    const lx=.25*p0[0]+.5*c[0]+.25*p1[0], ly=.25*p0[1]+.5*c[1]+.25*p1[1];
+    g+=`<path d="M${p0[0].toFixed(1)} ${p0[1].toFixed(1)} Q ${c[0].toFixed(1)} ${c[1].toFixed(1)} ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}" class="da" marker-end="url(#dsh)"/><text x="${lx.toFixed(1)}" y="${(ly+4).toFixed(1)}" text-anchor="middle" class="dt sl">${svgT(lbl)}</text>`; });
+  const first=ps[0]&&pos[ps[0].key];
+  if(first) g+=`<circle cx="${first[0]-hw-26}" cy="${first[1]}" r="5" class="dh"/><line x1="${first[0]-hw-21}" y1="${first[1]}" x2="${first[0]-hw-2}" y2="${first[1]}" class="da" marker-end="url(#dsh)"/>`;
+  g+=ps.map(p=>{const [x,y]=pos[p.key], end=!P.steps.some(s=>s.from===p.key); return `<rect x="${x-hw}" y="${y-hh}" width="${hw*2}" height="${hh*2}" rx="${hh}" class="ds"/>${end?`<rect x="${x-hw+3}" y="${y-hh+3}" width="${hw*2-6}" height="${hh*2-6}" rx="${hh-3}" class="ds in"/>`:''}<text x="${x}" y="${y+4}" text-anchor="middle" class="dt b">${svgT(p.name.length>15?p.name.slice(0,14)+'…':p.name)}</text>`;}).join('');
+  return `<svg class="dyn" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="상태 전이 다이어그램"><defs><marker id="dsh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="dh"/></marker></defs>${g}</svg>`;
+}
 function dynState(P){
-  return `<table class="list dynst"><tr><th style="width:36px">#</th><th>현재 상태</th><th>이벤트</th><th>조건 (guard)</th><th>다음 상태</th></tr>${P.steps.map((s,i)=>`<tr><td class="muted">${i+1}</td><td><span class="dstate">${esc(s.from)}</span></td><td>${esc(s.msg||'—')}</td><td class="muted">${esc(s.extra||'—')}</td><td>→ <span class="dstate">${esc(s.to)}</span></td></tr>`).join('')}</table>
+  return `<div class="dynwrap" style="margin-bottom:10px">${dynStateSvg(P)}</div><table class="list dynst"><tr><th style="width:36px">#</th><th>현재 상태</th><th>이벤트</th><th>조건 (guard)</th><th>다음 상태</th></tr>${P.steps.map((s,i)=>`<tr><td class="muted">${i+1}</td><td><span class="dstate">${esc(s.from)}</span></td><td>${esc(s.msg||'—')}</td><td class="muted">${esc(s.extra||'—')}</td><td>→ <span class="dstate">${esc(s.to)}</span></td></tr>`).join('')}</table>
    <div class="muted" style="font-size:12px;margin-top:6px">상태 ${P.participants.length}개 · 전이 ${P.steps.length}개${(()=>{const dead=P.participants.filter(p=>!P.steps.some(s=>s.from===p.key));return dead.length?` · 나가는 전이가 없는 상태: ${dead.map(p=>esc(p.name)).join(', ')}`:'';})()}</div>`;
 }
 async function stageDyn(st){
@@ -1793,7 +1854,7 @@ function formDlg({title,desc='',fields,ok='확인'}){
       if(f.type==='textarea') return `<label for="${id}">${esc(f.label)}</label><textarea id="${id}" placeholder="${esc(f.ph||'')}">${esc(f.value||'')}</textarea>`;
       if(f.type==='select') return `<label for="${id}">${esc(f.label)}</label><select id="${id}">${f.options.map(o=>`<option value="${esc(o[0])}" ${o[0]===f.value?'selected':''}>${esc(o[1])}</option>`).join('')}</select>`;
       if(f.type==='check') return `<label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="${id}" style="width:auto" ${f.value?'checked':''}> ${esc(f.label)}</label>`;
-      return `<label for="${id}">${esc(f.label)}</label><input id="${id}" type="${f.type||'text'}" value="${esc(f.value??'')}" placeholder="${esc(f.ph||'')}" ${f.req?'required':''}>`;}).join('');
+      return `<label for="${id}">${esc(f.label)}</label><input id="${id}" type="${f.type||'text'}" value="${esc(f.value??'')}" placeholder="${esc(f.ph||'')}" ${f.type==='number'?'step="any"':''} ${f.req?'required':''}>`;}).join('');
     const d=$('#dlgForm'); let done=false;
     const fin=v=>{ if(done) return; done=true; d.close(); res(v); };
     $('#fmForm').onsubmit=e=>{e.preventDefault(); const v={}; for(const f of fields){const el=$('#fm_'+f.k); v[f.k]=f.type==='check'?el.checked:el.value;} fin(v);};

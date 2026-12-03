@@ -149,6 +149,7 @@ WORK_PRODUCTS = {
     "HWE4": ("HW 적격성 시험 명세·결과", "08-60 검증 수단, 15-52 검증 결과", _tc_cols("HWE1", "HWE.1 요구사항")),
     "SYS4": ("시스템 통합 검증 명세·결과", "08-60 검증 수단, 15-52 검증 결과", _tc_cols("SYS3", "SYS.3 요소")),
     "SYS5": ("시스템 검증 명세·결과", "08-60 검증 수단, 15-52 검증 결과", _tc_cols("SYS2", "SYS.2 요구사항")),
+    "VAL1": ("밸리데이션 명세·결과", "08-59 밸리데이션 수단, 15-52 검증 결과", _tc_cols("SYS1", "SYS.1 고객 요구사항")),
 }
 # attributes that are bookkeeping, not requirement content: changing them does not make downstream items Suspect
 NO_SUSPECT = {"release", "req_type", "feasibility", "tech_risk", "impact_analysis", "compliance", "comment", "deviation", "compliance_owner", "customer_response", "verification_method", "tool", "discipline", "complexity_target"}

@@ -13,7 +13,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import arch, assistant, changes, compliance, derive_ai, dynamic, ops, rtm, reqif, schedule, sources, sup, testruns, workproducts
+from . import arch, assistant, changes, compliance, derive_ai, dynamic, gate, ops, rtm, reqif, schedule, sources, sup, testruns, units, workproducts
 from .auth import COOKIE, ROLE_LABEL, ROLES, Auth, AuthError, is_loopback, rank
 from .audit import run_audit, suggest_links
 from .config import load_config
@@ -400,6 +400,15 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                     if f.exists():
                         return self._send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream")
                     return self._send(404, {"error": "not found"})
+                if path == "/api/units":
+                    with LOCK:
+                        return self._send(200, units.overview(repo, self.cfg))
+                if path == "/api/gate":
+                    qs = urllib.parse.parse_qs(p.query)
+                    with LOCK:
+                        g = gate.settings(self.cfg)
+                        return self._send(200, {"settings": g, "labels": gate.RULES,
+                                                "blockers": gate.check(repo, self.cfg, qs.get("id", [""])[0]) if qs.get("id") else []})
                 if path == "/api/dynamic":
                     qs = urllib.parse.parse_qs(p.query)
                     with LOCK:
@@ -623,6 +632,11 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                     if path == "/api/link/delete":
                         n = repo.remove_link(b["src"], b["role"], b["dst"]); repo.commit()
                         return self._send(200, {"removed": n})
+                    if path == "/api/approve":
+                        return self._send(200, gate.approve(repo, cfg, b.get("ids") or [], user or "local",
+                                                            who["role"] if who else "admin", b.get("reason", "")))
+                    if path == "/api/units/record":
+                        return self._send(200, units.record(repo, cfg, b["id"], b, user or "local"))
                     if path == "/api/link/review":
                         pairs = [(x["src"], x["role"], x["dst"]) for x in b.get("links") or []]
                         n = repo.review_links(pairs, user or "local", undo=bool(b.get("undo"))); repo.commit()
@@ -708,6 +722,8 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                 return self._send(e.code, {"error": str(e)})
             except PermissionError as e:
                 return self._send(403, {"error": str(e)})
+            except gate.GateError as e:
+                return self._send(409, {"error": str(e), "gate": {"id": e.item_id, "blockers": e.blockers}})
             except (KeyError, ValueError, json.JSONDecodeError) as e:
                 return self._send(400, {"error": str(e)})
             except Exception as e:
