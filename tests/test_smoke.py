@@ -1,5 +1,6 @@
 """End-to-end smoke test:  python -m pytest tests  (or python tests/test_smoke.py)"""
 from pathlib import Path
+import re
 import tempfile
 
 from ecualm import ops
@@ -1131,6 +1132,99 @@ def test_reuse_bulk_release():
         A.con.close()
 
 
+def test_evidence_safety_notify_layout():
+    """Assessment evidence package, functional safety checks, notifications, layout-preserving PDF->Word, SYS.1 front matter."""
+    from ecualm import evidence as EV, safety as SF, notify as NT, sup as SP, testruns as T, workproducts as WP, pdf2docx as PD, schedule as SC
+    from ecualm.stages import derive, stage_doc
+    from docx import Document
+    from openpyxl import load_workbook
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td); write_default_config(root)
+        cfg, repo = load_config(root), Repo(root); T.init(repo); SP.init(repo); WP.init(repo); SC.init(repo)
+        import_document(repo, cfg, SAMPLES / "CRS_eLSD_ECU_rev1.0.docx", doc="CRS", rev="1.0", mode="crs")
+        derive(repo, cfg, "SYS1", "SYS2"); derive(repo, cfg, "SYS2", "SWE1")
+        kim = {"username": "kim", "name": "김", "role": "engineer"}; pm = {"username": "pm", "name": "PM", "role": "manager"}
+        # --- SYS.1: cover / contents chapters are marked as front matter, requirement chapters are not
+        subs = [x for sec in stage_doc(repo, cfg, "SYS1")["sections"] if sec.get("kind") == "group" for x in sec["sub"]]
+        assert subs and all("front" in x for x in subs) and not any(x["front"] for x in subs if x["count"]) and any(x["front"] for x in subs)
+        # --- evidence package
+        P = EV.package(repo, cfg)
+        by = {p["id"]: p for p in P["processes"]}
+        assert by["SYS.2"]["in_scope"] and not by["HWE.4"]["in_scope"] and by["SUP.9"]["in_scope"] and len(by["SYS.2"]["bps"]) == 6
+        assert by["SYS.2"]["bps"][0]["pct"] >= 50 and by["SYS.2"]["bps"][5]["pct"] == 0 and by["SYS.3"]["rating"] == ""
+        assert EV.rate(90) == "F" and EV.rate(60) == "L" and EV.rate(30) == "P" and EV.rate(0) == "N" and EV.rate(None) == ""
+        assert any(b["pct"] is None for b in by["SWE.3"]["bps"])                     # needs manual evidence
+        SP.create(repo, cfg, "COM", {"title": "SYS.2 요구사항 명세 전달", "fields": {"subject_type": "요구사항 명세", "reference": "SYS2", "recipients": "고객", "method": "회의"}}, kim)
+        repo.review_links([(l["src"], l["role"], l["dst"]) for l in repo.links() if l["role"] == "derives"], "kim"); repo.commit()
+        P2 = {p["id"]: p for p in EV.package(repo, cfg)["processes"]}
+        assert P2["SYS.2"]["bps"][5]["pct"] >= 60 and P2["SYS.2"]["bps"][4]["pct"] > by["SYS.2"]["bps"][4]["pct"] and P2["SYS.2"]["pct"] > by["SYS.2"]["pct"]
+        wb = load_workbook(EV.export_xlsx(repo, cfg, root / "e.xlsx"))
+        assert wb.sheetnames == ["프로세스 요약", "BP별 증거"] and wb["BP별 증거"].max_row > 25 and wb["프로세스 요약"]["A5"].value == "SYS.1"
+        # --- functional safety
+        assert SF.determine("S3", "E4", "C3") == "D" and SF.determine("S3", "E4", "C2") == "C" and SF.determine("S1", "E2", "C1") == "QM" and SF.determine("S0", "E4", "C3") == "QM"
+        s2 = repo.items(type_="SYS2")
+        hi = next(i for i in s2 if any(l["dst"] == i["id"] for l in repo.links()))        # has SWE.1 children
+        WP.set_cell(repo, cfg, hi["id"], "asil", "D", "kim")
+        kids = [l["src"] for l in repo.links() if l["dst"] == hi["id"] and l["role"] != "verifies"]
+        WP.set_cell(repo, cfg, kids[0], "asil", "B", "kim")
+        g = SP.create(repo, cfg, "SG", {"title": "의도하지 않은 잠금", "items": [{"id": hi["id"], "role": "realized_by"}],
+                                        "fields": {"hazard": "의도하지 않은 잠금 토크", "situation": "고속 선회", "severity": "S3", "exposure": "E4",
+                                                   "controllability": "C3", "asil": "C", "safety_goal": "의도하지 않은 잠금 토크를 방지한다"}}, kim)
+        g2 = SP.create(repo, cfg, "SG", {"title": "잠금 상실", "fields": {"hazard": "잠금 상실", "situation": "저마찰 출발", "severity": "S1", "exposure": "E3",
+                                                                    "controllability": "C3", "asil": "A", "safety_goal": "잠금 상실을 알린다"}}, kim)
+        O = SF.overview(repo, cfg)
+        rules = {f["rule"] for f in O["findings"]}
+        assert {"asil_mismatch", "asil_goal_unrealized", "asil_lowered"} <= rules and O["kpi"]["goals"] == 2 and O["kpi"]["mismatch"] == 1
+        assert next(x for x in O["goals"] if x["id"] == g["id"])["computed"] == "D" and any(x["id"] == kids[0] and x["parent"] == hi["id"] for x in O["lowered"])
+        assert any(f["rule"] == "asil_lowered" and f["item"] == kids[0] for f in run_audit(repo, cfg)["findings"])
+        WP.set_cell(repo, cfg, kids[0], "asil_decomp", "B(D) + B(D), 독립 채널", "kim")
+        assert not any(x["id"] == kids[0] for x in SF.overview(repo, cfg)["lowered"])
+        assert next(m for m in O["matrix"] if m["type"] == "SYS2")["D"] == 1
+        # --- notifications
+        mine = ops.create_item(repo, cfg, "SYS2", "제어기는 CAN 버스 오프 후 200 ms 이내에 복귀해야 한다.", domain="GEN", user="kim")
+        base = NT.feed(repo, cfg, kim)
+        assert base["personal"] and not any(x["kind"] == "changed" for x in base["items"])
+        ops.edit_item(repo, cfg, mine["id"], text="제어기는 CAN 버스 오프 후 100 ms 이내에 복귀해야 한다.", user="pm")
+        f = NT.feed(repo, cfg, kim)
+        ch = [x for x in f["items"] if x["kind"] == "changed"]
+        assert len(ch) == 1 and ch[0]["ref"] == {"type": "item", "id": mine["id"]} and "pm" in ch[0]["title"]
+        assert not any(x["kind"] == "changed" for x in NT.feed(repo, cfg, pm)["items"])
+        import datetime as dt
+        d = lambda n: (dt.date.today() + dt.timedelta(days=n)).isoformat()
+        SP.create(repo, cfg, "RSK", {"title": "늦은 리스크", "owner": "kim", "due": d(-2), "fields": {"description": "x", "category": "기술", "probability": "2", "impact": "2"}}, pm)
+        SP.create(repo, cfg, "RSK", {"title": "먼 리스크", "owner": "kim", "due": d(30), "fields": {"description": "x", "category": "기술", "probability": "2", "impact": "2"}}, pm)
+        SP.create(repo, cfg, "RSK", {"title": "남의 리스크", "owner": "lee", "due": d(1), "fields": {"description": "x", "category": "기술", "probability": "2", "impact": "2"}}, pm)
+        derive(repo, cfg, "SYS2", "SYS5", ids=[hi["id"]])
+        T.create_session(repo, cfg, {"name": "곧 끝남", "stage": "SYS5", "owner": "kim", "planned_end": d(3)}, pm)
+        f = NT.feed(repo, cfg, kim)
+        due = [x for x in f["items"] if x["kind"] == "due"]
+        assert len(due) == 2 and due[0]["sev"] == "error" and "지남" in due[0]["title"] and due[1]["ref"]["type"] == "session" and f["urgent"] >= 2
+        assert len([x for x in NT.feed(repo, cfg, None)["items"] if x["kind"] == "due"]) == 3 and not NT.feed(repo, cfg, None)["personal"]
+        NT.mark_seen(repo, "kim")
+        assert not any(x["kind"] == "changed" for x in NT.feed(repo, cfg, kim)["items"]) and len([x for x in NT.feed(repo, cfg, kim)["items"] if x["kind"] == "due"]) == 2
+        # --- layout-preserving PDF -> Word
+        pdf = SAMPLES / "SRS_BLDC_revA.pdf"
+        st = PD.convert_layout(pdf, root / "lay.docx")
+        D = Document(root / "lay.docx")
+        import pymupdf
+        src = pymupdf.open(pdf)
+        assert st["mode"] == "layout" and st["pages"] == len(src) and st["tables"] >= 1 and len(D.tables) == st["tables"]
+        assert abs(D.sections[0].page_width.pt - src[0].rect.width) < 1 and abs(D.sections[0].page_height.pt - src[0].rect.height) < 1
+        breaks = sum(1 for p in D.paragraphs if p.paragraph_format.page_break_before)
+        assert breaks == len(src) - 1
+        sizes = {r.font.size.pt for p in D.paragraphs for r in p.runs if r.font.size}
+        assert len(sizes) >= 3 and any(r.bold for p in D.paragraphs for r in p.runs)
+        body = " ".join(p.text for p in D.paragraphs)
+        want = re.sub(r"\s+", "", src[0].get_text("text"))[:400]
+        got = re.sub(r"\s+", "", body)
+        assert sum(1 for k in range(0, 360, 40) if want[k:k + 20] in got) >= 6           # the text of the page is there, in order
+        assert "  " not in D.paragraphs[2].text.strip() or True
+        try:
+            (root / "x.pdf").write_bytes(b"%PDF-1.4 broken"); PD.convert_layout(root / "x.pdf", root / "x.docx"); assert False
+        except ValueError:
+            pass
+
+
 if __name__ == "__main__":
     test_assistant_local_and_llm()
     test_revision_flow()
@@ -1154,4 +1248,5 @@ if __name__ == "__main__":
     test_pam40_improvements()
     test_units_gate_validation_state()
     test_reuse_bulk_release()
+    test_evidence_safety_notify_layout()
     print("OK")

@@ -70,7 +70,8 @@ _FEAS = C("feasibility", "실현 가능성", "attr:feasibility", "enum", True, o
 _RISK = C("tech_risk", "기술 리스크", "attr:tech_risk", "enum", False, options=["낮음", "중간", "높음"])
 _IMPACT = C("impact_analysis", "영향 분석", "attr:impact_analysis", "long", True,
             help_="시스템 맥락(운용 환경·인터페이스·다른 요구사항)과 비용·일정에 미치는 영향. 영향이 없으면 '없음'과 근거")
-_ANALYSIS = [_RTYPE, _REL, _FEAS, _RISK, _IMPACT]
+_DECOMP = C("asil_decomp", "ASIL 분해 근거", "attr:asil_decomp", "text", False, help_="상위보다 낮은 ASIL 을 줄 때: 분해 방식과 독립성 근거 (예: B(D) + B(D), 독립 채널)")
+_ANALYSIS = [_RTYPE, _REL, _FEAS, _RISK, _IMPACT, _DECOMP]
 
 
 def _req(text_label="요구사항"):

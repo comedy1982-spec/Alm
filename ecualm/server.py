@@ -13,7 +13,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import arch, assistant, changes, compliance, derive_ai, dynamic, gate, ops, releases, reuse, rtm, reqif, schedule, sources, sup, testruns, units, workproducts
+from . import arch, assistant, changes, compliance, derive_ai, dynamic, evidence, gate, notify, ops, releases, reuse, safety, rtm, reqif, schedule, sources, sup, testruns, units, workproducts
 from .auth import COOKIE, ROLE_LABEL, ROLES, Auth, AuthError, is_loopback, rank
 from .audit import run_audit, suggest_links
 from .config import load_config
@@ -33,7 +33,7 @@ POST_ROLE = {"/api/chat": "viewer", "/api/auth/logout": "viewer", "/api/auth/pas
              "/api/plan/template": "viewer", "/api/plan/meta": "manager", "/api/baseline": "manager",
              "/api/ai/settings": "admin", "/api/users": "admin", "/api/users/update": "admin", "/api/users/reset": "admin",
              "/api/users/token": "admin", "/api/wpcol": "manager", "/api/wpcol/update": "manager",
-             "/api/wpcol/delete": "manager", "/api/projects/switch": "viewer", "/api/presence": "viewer", "/api/derive/plan": "engineer", "/api/derive/apply": "engineer", "/api/convert/pdf2docx": "engineer", "/api/projects/create": "manager",
+             "/api/wpcol/delete": "manager", "/api/projects/switch": "viewer", "/api/presence": "viewer", "/api/notify/seen": "viewer", "/api/derive/plan": "engineer", "/api/derive/apply": "engineer", "/api/convert/pdf2docx": "engineer", "/api/projects/create": "manager",
              "/api/projects/rename": "manager"}
 PROJ_COOKIE = "ecualm_proj"
 PUBLIC_POST = {"/api/auth/login", "/api/auth/setup"}
@@ -400,6 +400,21 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                     if f.exists():
                         return self._send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream")
                     return self._send(404, {"error": "not found"})
+                if path == "/api/notify":
+                    u_, how_ = self._who()
+                    with LOCK:
+                        return self._send(200, notify.feed(repo, self.cfg, None if how_ == "open" else u_))
+                if path == "/api/evidence":
+                    with LOCK:
+                        return self._send(200, evidence.package(repo, self.cfg))
+                if path == "/api/evidence/xlsx":
+                    with LOCK, tempfile.TemporaryDirectory() as td:
+                        out = evidence.export_xlsx(repo, self.cfg, Path(td) / "e.xlsx")
+                        return self._send(200, out.read_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                          {"Content-Disposition": "attachment; filename=ASPICE_Evidence_Package.xlsx"})
+                if path == "/api/safety":
+                    with LOCK:
+                        return self._send(200, safety.overview(repo, self.cfg))
                 if path == "/api/releases":
                     with LOCK:
                         return self._send(200, releases.overview(repo, self.cfg))
@@ -513,7 +528,7 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                     with tempfile.TemporaryDirectory() as td:
                         src = Path(td) / "in.pdf"; src.write_bytes(data)
                         out = Path(td) / "out.docx"
-                        st = pdf2docx.convert(src, out)
+                        st = (pdf2docx.convert_layout if self.headers.get("X-Convert-Mode") == "layout" else pdf2docx.convert)(src, out)
                         fn = urllib.parse.quote(Path(name).stem + ".docx")
                         return self._send(200, out.read_bytes(),
                                           "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -646,6 +661,8 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                     if path == "/api/link/delete":
                         n = repo.remove_link(b["src"], b["role"], b["dst"]); repo.commit()
                         return self._send(200, {"removed": n})
+                    if path == "/api/notify/seen":
+                        return self._send(200, {"at": notify.mark_seen(repo, "local" if how == "open" else user)})
                     if path == "/api/approve":
                         return self._send(200, gate.approve(repo, cfg, b.get("ids") or [], user or "local",
                                                             who["role"] if who else "admin", b.get("reason", "")))

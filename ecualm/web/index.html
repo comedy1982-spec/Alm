@@ -318,6 +318,8 @@ body.win header .strip,body.win #btnImport,body.win #btnXlsx,body.win #btnAudit,
 .dgrid>.pnl{min-width:0}
 .dgrid .wide{grid-column:1/-1}
 @media (max-width:900px){.dgrid{grid-template-columns:1fr}}
+.evp>summary{cursor:pointer;list-style-position:inside}.evp>summary>span{vertical-align:middle;align-items:center}
+.evbar{display:inline-block;width:90px;height:6px;border-radius:3px;background:var(--soft);overflow:hidden}.evbar i{display:block;height:100%;background:var(--accent)}
 .relgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}
 @media(max-width:520px){.relgrid{grid-template-columns:1fr}}
 .relbar{display:flex;gap:2px;height:14px;margin:12px 0 8px;border-radius:4px;overflow:hidden;background:var(--soft)}
@@ -326,6 +328,13 @@ body.win header .strip,body.win #btnImport,body.win #btnXlsx,body.win #btnAudit,
 .relleg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--muted)}.relleg b{color:var(--ink)}
 .relleg i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
 #ruBody button.chip{cursor:pointer;font:inherit;font-size:12px;border:1px solid var(--line)}#ruBody button.chip.on{outline:2px solid var(--accent)}
+details.front{border:1px dashed var(--line);border-radius:8px;padding:6px 12px;margin:14px 0}
+details.front>summary{cursor:pointer;font-weight:600;font-size:15px;color:var(--muted)}
+details.front[open]>summary{margin-bottom:8px;color:var(--ink)}
+#btnBell{position:relative}
+#bellN{display:inline-block;margin-left:6px;min-width:18px;padding:0 5px;border-radius:9px;background:var(--muted);color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center}
+#bellN.urg{background:var(--err)}
+.lk.nt{cursor:pointer;align-items:flex-start}.lk.nt:hover,.lk.nt:focus{background:var(--soft);outline:none}
 .dynwrap{overflow-x:auto}
 svg.dyn{display:block;max-width:none}
 svg.dyn .dl{stroke:var(--line);stroke-width:1.5;stroke-dasharray:4 4}
@@ -654,7 +663,7 @@ table.hm td.over{background:var(--err-soft)!important;color:var(--err);font-weig
     <button class="btn" id="btnHist">이력·베이스라인</button>
     <button class="btn" id="btnXlsx">Excel</button>
     <button class="btn primary" id="btnImport">요구사항 가져오기</button>
-    <span id="liveWho" class="cmwho" hidden aria-live="polite" aria-label="지금 접속 중인 다른 사용자"></span><button type="button" id="liveStale" hidden title="다른 사용자가 저장한 내용이 있습니다">변경됨 · 새로 고침</button>
+    <button type="button" class="btn" id="btnBell" title="내가 확인할 것 — 내 항목의 변경, 재검토 필요, 기한 임박" aria-label="알림" hidden>알림<span id="bellN" hidden></span></button><span id="liveWho" class="cmwho" hidden aria-live="polite" aria-label="지금 접속 중인 다른 사용자"></span><button type="button" id="liveStale" hidden title="다른 사용자가 저장한 내용이 있습니다">변경됨 · 새로 고침</button>
     <button class="btn me" id="btnMe" hidden aria-haspopup="dialog"><span id="meName"></span><span class="r" id="meRole"></span></button>
   </div>
   <nav class="strip" id="strip" aria-label="ASPICE 단계"></nav>
@@ -791,6 +800,11 @@ table.hm td.over{background:var(--err-soft)!important;color:var(--err);font-weig
   </div>
 </dialog>
 
+<dialog id="dlgNt" style="width:min(640px,96vw)">
+  <div class="pf"><div class="row"><h3 style="margin:0">알림 — 내가 확인할 것</h3><span class="spacer"></span><button class="btn sm" type="button" id="ntSeen" title="‘변경’ 알림을 지금까지 본 것으로 표시">변경 알림 확인</button><button class="btn sm" type="button" id="ntClose">닫기</button></div>
+  <div id="ntBody" style="max-height:64vh;overflow:auto;margin-top:10px"></div></div>
+</dialog>
+
 <dialog id="dlgReuse" style="width:min(1180px,97vw);max-width:97vw">
   <div class="pf">
     <div class="row"><h3 style="margin:0">기존 프로젝트 재사용</h3><span class="spacer"></span><button class="btn sm" type="button" id="ruClose">닫기</button></div>
@@ -876,6 +890,7 @@ async function load(){
   for(const l of S.links){(S.up[l.src]||=[]).push(l);(S.down[l.dst]||=[]).push(l);}
   S.stageById=Object.fromEntries(S.stages.map(s=>[s.id,s]));
   S.stageOfType={}; for(const s of S.stages) for(const t of s.types) S.stageOfType[t]=s.id;
+  bellRefresh();
   $('#proj').textContent=S.project+(STATIC?'':' ▾'); $('#proj').onclick=STATIC?null:projMenu;
   $('#docNames').innerHTML=S.docs.map(d=>`<option value="${esc(d.doc)}">`).join('');
   render();
@@ -892,14 +907,14 @@ function renderStrip(){
   const last=$('#strip').querySelectorAll('.st'); if(last.length) last[last.length-1].classList.add('last');
   $('#strip').querySelectorAll('[data-sid]').forEach(b=>b.onclick=()=>goStage(b.dataset.sid));
   $('#strip').querySelector('[data-home]').onclick=()=>{view={kind:'home'};render();};
-  $('#crumb').textContent=view.kind==='wb'?'링크 작업대 — 드래그&드롭으로 추적 연결':view.kind==='rtm'?'요구사항 추적 매트릭스 (RTM)':view.kind==='rel'?'릴리스 현황':view.kind==='stage'?`${S.stageById[view.sid].aspice} ${S.stageById[view.sid].name}`:view.kind==='audit'?'SUP.1 · SUP.8 · SUP.10':view.kind==='history'?'이력 · 베이스라인':view.kind==='plan'?'MAN.3 프로젝트 관리':view.kind==='tests'?'시험 세션 · 결과 · 증빙':view.kind==='sup'?'지원 프로세스 (SUP)':view.kind==='changes'?'요구사양서 변경 분석':view.kind==='source'?'원문 대조':'';
+  $('#crumb').textContent=view.kind==='wb'?'링크 작업대 — 드래그&드롭으로 추적 연결':view.kind==='rtm'?'요구사항 추적 매트릭스 (RTM)':view.kind==='rel'?'릴리스 현황':view.kind==='ev'?'심사 증거 패키지':view.kind==='stage'?`${S.stageById[view.sid].aspice} ${S.stageById[view.sid].name}`:view.kind==='audit'?'SUP.1 · SUP.8 · SUP.10':view.kind==='history'?'이력 · 베이스라인':view.kind==='plan'?'MAN.3 프로젝트 관리':view.kind==='tests'?'시험 세션 · 결과 · 증빙':view.kind==='sup'?'지원 프로세스 (SUP)':view.kind==='changes'?'요구사양서 변경 분석':view.kind==='source'?'원문 대조':'';
 }
 function goStage(sid){view={kind:'stage',sid};stageTab=S.stageById[sid]?.canvas&&sid==='HWE2'?'canvas':'doc';render();}
 function render(){
   renderStrip();
   $('#main').classList.toggle('full', view.kind!=='stage'||stageTab!=='doc');
-  $('#content').style.maxWidth=(view.kind==='wb'||view.kind==='rtm'||view.kind==='rel'||view.kind==='plan'||view.kind==='tests'||view.kind==='sup'||view.kind==='changes'||view.kind==='source'||(view.kind==='stage'&&(stageTab==='canvas'||stageTab==='table'||stageTab==='cm'||stageTab==='units')))?'none':'';
-  ({home:viewHome,rtm:viewRtm,rel:viewRel,stage:viewStage,audit:viewAudit,history:viewHistory,wb:viewWorkbench,plan:viewPlan,tests:viewTests,sup:viewSup,changes:viewChanges,source:viewSource})[view.kind]();
+  $('#content').style.maxWidth=(view.kind==='wb'||view.kind==='rtm'||view.kind==='rel'||view.kind==='ev'||view.kind==='plan'||view.kind==='tests'||view.kind==='sup'||view.kind==='changes'||view.kind==='source'||(view.kind==='stage'&&(stageTab==='canvas'||stageTab==='table'||stageTab==='cm'||stageTab==='units')))?'none':'';
+  ({home:viewHome,rtm:viewRtm,rel:viewRel,ev:viewEvidence,stage:viewStage,audit:viewAudit,history:viewHistory,wb:viewWorkbench,plan:viewPlan,tests:viewTests,sup:viewSup,changes:viewChanges,source:viewSource})[view.kind]();
   if(STATIC){$('#btnImport').style.display='none';$('#btnXlsx').style.display='none';$('#btnAi').style.display='none';$('#btnPlan').style.display='none';$('#btnTests').style.display='none';$('#btnSup').style.display='none';}
   else if(ME&&ME.role==='viewer'){$('#btnImport').style.display='none';}
   broadcastCtx();
@@ -1038,7 +1053,9 @@ async function stageDoc(st,its){
     if(sec.kind==='source'){ toc.push([0,hid,sec.title]); html+=`<h2 id="${hid}">${esc(sec.title)}</h2>`+sec.items.map(i=>{if(i.type==='HDG') toc.push([i.attrs.level||1,'h-'+i.id,i.text]);return itemHTML(i);}).join(''); continue; }
     toc.push([0,hid,`${sec.number} ${sec.title}`]); html+=`<h2 id="${hid}">${esc(sec.number)} ${esc(sec.title)}</h2>`;
     if(sec.kind==='text') html+=sec.text.map(t=>`<p class="info">${esc(t)}</p>`).join('');
-    else if(sec.kind==='group') for(const sub of sec.sub){const sid='s-'+sub.number.replace(/\./g,'-');toc.push([1,sid,`${sub.number} ${sub.title}`]);html+=`<h3 id="${sid}">${esc(sub.number)} ${esc(sub.title)} <span class="chip" title="${sub.info!=null?'요구사항 수':''}">${sub.count??sub.items.length}</span>${sub.info?` <span class="chip" title="정보(설명) 문단 수">정보 ${sub.info}</span>`:''}</h3>`+sub.items.map(itemHTML).join('');}
+    else if(sec.kind==='group') for(const sub of sec.sub){const sid='s-'+sub.number.replace(/\./g,'-');toc.push([1,sid,`${sub.number} ${sub.title}`]);
+      if(sub.front){ html+=`<details class="front" id="${sid}"><summary>${esc(sub.number)} ${esc(sub.title)} <span class="chip" title="요구사항이 없는 앞부분(표지·목차·개정 이력 등)은 접어 둡니다">정보 ${sub.info} · 접힘</span></summary>${sub.items.map(itemHTML).join('')}</details>`; continue; }
+      html+=`<h3 id="${sid}">${esc(sub.number)} ${esc(sub.title)} <span class="chip" title="${sub.info!=null?'요구사항 수':''}">${sub.count??sub.items.length}</span>${sub.info?` <span class="chip" title="정보(설명) 문단 수">정보 ${sub.info}</span>`:''}</h3>`+sub.items.map(itemHTML).join('');}
     else if(sec.kind==='verification') html+=`<div class="tblwrap"><table class="g"><tr><td>ID</td><td>검증 기준</td><td>방법</td><td>TC</td></tr>${sec.rows.map(r=>`<tr><td class="id" data-open="${esc(r.id)}" style="cursor:pointer">${esc(r.id)}</td><td>${esc(r.criteria)}</td><td>${esc(r.method)}</td><td>${r.tc.map(t=>`<span class="id" data-open="${esc(t)}" style="--c:var(--tc);cursor:pointer">${esc(t)}</span>`).join(' ')||'<span class="chip err">없음</span>'}</td></tr>`).join('')}</table></div>`;
     else if(sec.kind==='trace') html+=`<div class="tblwrap"><table class="g"><tr><td>ID</td><td>상위 (Upstream)</td><td>하위 (Downstream)</td></tr>${sec.rows.map(r=>`<tr><td class="id" data-open="${esc(r.id)}" style="cursor:pointer">${esc(r.id)}</td><td>${r.up.map(esc).join('<br>')||'<span class="chip err">없음</span>'}</td><td>${r.down.map(esc).join('<br>')||'—'}</td></tr>`).join('')}</table></div>`;
   }
@@ -1047,7 +1064,7 @@ async function stageDoc(st,its){
   $('#left').querySelectorAll('[data-src]').forEach(a=>a.onclick=e=>{e.preventDefault();openSource(a.dataset.src);});
   $('#left').querySelectorAll('[data-rq]').forEach(a=>a.onclick=e=>{e.preventDefault();reqifDlg(st);});
   $('#dm').onchange=()=>{docMode=$('#dm').value;render();};
-  $('#fq').oninput=()=>{const q=$('#fq').value.trim().toLowerCase();body.querySelectorAll('.req,p.info').forEach(e=>{e.style.display=!q||e.textContent.toLowerCase().includes(q)?'':'none';});};
+  $('#fq').oninput=()=>{const q=$('#fq').value.trim().toLowerCase();body.querySelectorAll('details.front').forEach(d=>{d.open=!!q;});body.querySelectorAll('.req,p.info').forEach(e=>{e.style.display=!q||e.textContent.toLowerCase().includes(q)?'':'none';});};
   bindOpen(body);
 }
 function stageBoard(st,its){
@@ -1112,7 +1129,7 @@ async function viewAudit(){
   let A; try{A=STATIC?STATIC.audit:await api('/api/audit');}catch(e){$('#content').innerHTML=`<div class="empty">${esc(e.message)}</div>`;return;}
   const s=A.summary; const rules=[...new Set(A.findings.map(f=>f.rule))].sort();
   const term=`$ ecualm audit --report audit.html --fail-on error\n아이템 ${s.items} / 링크 ${s.links} → <span class="e">Error ${s.errors}</span>, <span class="w">Warning ${s.warnings}</span>, Info ${s.infos}\n`+Object.entries(A.coverage).map(([k,v])=>`  ${k.padEnd(44)} ${v.covered}/${v.total} (${v.pct}%)`).join('\n')+(s.errors?'\n<span class="e">exit 2</span>':'\nexit 0');
-  $('#content').innerHTML=`<div class="bar"><div><h1>감사 콘솔 — 추적성 · 일관성 (SUP.1)</h1><div class="sub">베이스라인(SUP.8) 전에 PAM 4.0 기준 위배 항목을 확인합니다. 같은 검사가 CI에서 <span class="mono">ecualm audit --fail-on error</span> 로 돌아갑니다.</div></div><span class="spacer"></span>${STATIC?'':'<a class="btn" href="/api/export/xlsx">Excel 리포트</a>'}</div>
+  $('#content').innerHTML=`<div class="bar"><div><h1>감사 콘솔 — 추적성 · 일관성 (SUP.1)</h1><div class="sub">베이스라인(SUP.8) 전에 PAM 4.0 기준 위배 항목을 확인합니다. 같은 검사가 CI에서 <span class="mono">ecualm audit --fail-on error</span> 로 돌아갑니다.</div></div><span class="spacer"></span>${STATIC?'':'<button class="btn" id="evOpen" title="프로세스별 BP 대비 증거와 자체 점검 등급">심사 증거 패키지</button><a class="btn" href="/api/export/xlsx">Excel 리포트</a>'}</div>
    <div class="cards"><div class="card"><b>${s.items}</b>아이템</div><div class="card"><b>${s.links}</b>링크</div><div class="card err"><b>${s.errors}</b>Error</div><div class="card warn"><b>${s.warnings}</b>Warning</div><div class="card"><b>${s.infos}</b>Info</div></div>
    <h3 style="margin:8px 0">커버리지</h3><table class="list" style="margin-bottom:18px"><tr><th>규칙</th><th>충족</th><th></th></tr>${Object.entries(A.coverage).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="mono">${v.covered}/${v.total} (${v.pct}%)</td><td><span class="meter"><i class="${v.pct<100?'part':''}" style="width:${v.pct}%"></i></span></td></tr>`).join('')||'<tr><td colspan=3 class="muted">해당 규칙 없음</td></tr>'}</table>
    <div class="filters"><select id="sev"><option value="">모든 심각도</option><option value="error">error</option><option value="warn">warn</option><option value="info">info</option></select><select id="rule"><option value="">모든 규칙</option>${rules.map(r=>`<option>${esc(r)}</option>`).join('')}</select></div><div id="fl"></div>
@@ -1160,6 +1177,33 @@ function nodeHTML(n,p,ro){
     <div class="nt">${esc(n.title)}</div>${a.hw?.part_number?`<div class="np" title="${esc(a.hw.part_number)}">${esc(a.hw.part_number)}</div>`:''}
     <div class="nb">${c.PASS?`<span class="res PASS" title="PASS ${c.PASS}건">✓ ${c.PASS}</span>`:''}${c.FAIL?`<span class="res FAIL" title="FAIL ${c.FAIL}건">✕ ${c.FAIL}</span>`:''}${c.other?`<span class="res" title="결과 없음 ${c.other}건">○ ${c.other}</span>`:''}${!v.length?'<span class="res" title="검증 TC 없음">TC 없음</span>':''}${sw?`<span class="chip" title="이 블록을 제어하는 SW (controls)">SW ${sw}</span>`:''}</div>
     ${ro?'':`<button class="port" data-port="${esc(n.id)}" aria-label="${esc(n.id)} 에서 인터페이스 연결" title="다른 블록으로 끌어 인터페이스 연결"></button>`}</div>`;
+}
+// ---------------- notifications: what needs my attention ----------------
+const NT={};
+async function bellRefresh(){ if(STATIC) return; try{ NT.d=await api('/api/notify'); }catch(e){ return; }
+  const b=$('#btnBell'), n=$('#bellN'); b.hidden=false; n.hidden=!NT.d.count; n.textContent=NT.d.count>99?'99+':NT.d.count; n.className=NT.d.urgent?'urg':''; }
+function bellOpen(){
+  const D=NT.d; if(!D) return; const L={changed:'변경',suspect:'재검토',due:'기한',todo:'할 일'}, C={error:'err',warn:'warn',info:''};
+  $('#ntBody').innerHTML=(D.personal?'':'<p class="muted" style="font-size:12.5px;margin:0 0 8px">로그인을 쓰지 않아 프로젝트 전체 기준으로 보여 줍니다. 로그인을 켜면 내 항목만 나옵니다.</p>')+
+    (D.items.length?D.items.map((x,i)=>`<div class="lk nt" data-i="${i}" tabindex="0" role="button"><span class="chip ${C[x.sev]}">${L[x.kind]}</span><span class="t"><b>${esc(x.title)}</b><span class="muted" style="display:block;font-size:12px">${esc(x.detail||'')}${x.at?` · ${fmtT(x.at)}`:''}</span></span></div>`).join('')
+      :'<div class="empty" style="margin:10px 0"><b>확인할 것이 없습니다</b>내 항목이 바뀌거나, 상위가 바뀌어 재검토가 필요하거나, 기한이 '+D.soon_days+'일 안으로 다가오면 여기에 나옵니다.</div>')+(D.count>D.items.length?`<div class="muted" style="font-size:12px">… 외 ${D.count-D.items.length}건</div>`:'');
+  $('#ntBody').querySelectorAll('.nt').forEach(e=>{ const go=()=>{ const r=D.items[+e.dataset.i].ref; $('#dlgNt').close();
+      if(r.type==='item') openItem(r.id); else if(r.type==='rec'){view={kind:'sup',rid:r.id};render();} else if(r.type==='plan'){view={kind:'plan'};render();} else if(r.type==='session'){view={kind:'tests',sid:r.id};render();} else if(r.type==='stage'){view={kind:'stage',sid:r.id};stageTab=r.tab||'doc';render();} };
+    e.onclick=go; e.onkeydown=ev=>{ if(ev.key==='Enter') go(); }; });
+  $('#ntSeen').hidden=!D.items.some(x=>x.kind==='changed'); $('#dlgNt').showModal();
+}
+// ---------------- assessment evidence package: base practices against what the project can show ----------------
+document.addEventListener('click',e=>{ if(e.target.closest('#evOpen')){ view={kind:'ev'}; render(); } });
+async function viewEvidence(){
+  $('#left').innerHTML=''; $('#content').innerHTML='<div class="muted">증거를 모으는 중…</div>';
+  let P; try{ P=await api('/api/evidence'); }catch(e){ $('#content').innerHTML=`<div class="empty">${esc(e.message)}</div>`; return; }
+  const rc={F:'approved',L:'review',P:'warn',N:'err','':''}, S_=P.summary, chip=(r,t)=>`<span class="chip ${rc[r]}" title="${esc(t||'')}">${r||'수동'}</span>`;
+  const lab=Object.fromEntries(P.ratings.map(r=>[r.code,r.label]));
+  $('#content').innerHTML=`<div class="bar"><div><h1>심사 증거 패키지</h1><div class="sub">ASPICE PAM 4.0 기본 실무(BP)별로 이 프로젝트가 보여 줄 수 있는 증거입니다. 등급은 도구 데이터로 계산한 <b>자체 점검</b>이며 심사 결과가 아닙니다.</div></div><span class="spacer"></span><button class="btn" id="evBack">← 감사 콘솔</button><a class="btn primary" href="/api/evidence/xlsx">Excel 로 내보내기</a></div>
+   <div class="cards"><div class="card"><b>${S_.in_scope}</b>대상 프로세스</div>${P.ratings.map(r=>`<div class="card ${r.code==='N'&&S_.N?'err':r.code==='P'&&S_.P?'warn':''}"><b>${S_[r.code]}</b>${r.code} · ${esc(r.label)}</div>`).join('')}<div class="card ${S_.gaps?'warn':''}"><b>${S_.gaps}</b>보완이 필요한 BP</div></div>
+   ${P.processes.map(p=>`<details class="pnl evp" ${p.in_scope&&(p.rating==='N'||p.rating==='P')?'':''} style="margin-bottom:10px"><summary><span class="row" style="display:inline-flex;gap:10px;width:calc(100% - 24px)"><b style="min-width:64px">${esc(p.id)}</b><span>${esc(p.name)}</span><span class="spacer"></span>${p.in_scope?`<span class="muted" style="font-size:12px">${p.gaps.length?`보완 ${p.gaps.length}`:'보완 없음'}${p.manual?` · 수동 ${p.manual}`:''}</span><span class="evbar" aria-hidden="true"><i style="width:${p.pct||0}%"></i></span><span class="mono" style="font-size:12px;min-width:38px;text-align:right">${p.pct==null?'—':p.pct+'%'}</span>${chip(p.rating,lab[p.rating])}`:'<span class="chip">데이터 없음</span>'}</span></summary>
+     <table class="list" style="margin-top:8px"><tr><th style="width:60px">BP</th><th style="width:26%">기본 실무</th><th style="width:70px">점검</th><th>증거</th><th style="width:22%">확인 위치</th></tr>${p.bps.map(b=>`<tr><td class="mono">${esc(b.bp)}</td><td>${esc(b.title)}</td><td>${chip(b.rating,b.pct==null?'도구 밖 증거 필요':b.pct+'%')}</td><td style="font-size:12.5px">${esc(b.evidence)}</td><td class="muted" style="font-size:12.5px">${esc(b.where)}</td></tr>`).join('')}</table></details>`).join('')}`;
+  $('#evBack').onclick=()=>{view={kind:'audit'};render();};
 }
 // ---------------- releases: what is assigned to each release and how far it is ----------------
 async function viewRel(){
@@ -1773,6 +1817,8 @@ async function doLink(a,b){
 }
 $('#btnWb').onclick=()=>{view={kind:'wb'};render();};
 $('#btnRtm').onclick=()=>{view={kind:'rtm'};render();};
+$('#btnBell').onclick=bellOpen; $('#ntClose').onclick=()=>$('#dlgNt').close();
+$('#ntSeen').onclick=async()=>{ try{ await api('/api/notify/seen',{}); await bellRefresh(); bellOpen(); }catch(e){ toast(e.message); } };
 $('#ruClose').onclick=()=>$('#dlgReuse').close(); $('#ruRun').onclick=ruCompare; $('#ruApply').onclick=ruApply; $('#ruScope').onchange=()=>{ if(RU.d) ruCompare(); };
 $('#btnRel').onclick=()=>{view={kind:'rel'};render();};
 (function initChatWin(){ if(location.hash==='#chat'){ document.body.classList.add('chatwin'); document.title='ECU ALM — AI'; setTimeout(()=>{aiToggle(true);try{BC&&BC.postMessage({type:'ctx-req'});}catch(e){}},0); } })();
@@ -2012,10 +2058,10 @@ async function d2Apply(){
 }
 
 // ---------------- PDF -> Word ----------------
-async function pdfToWord(f, btn){
+async function pdfToWord(f, btn, mode){
   if(!f) return; const label=btn.textContent; btn.disabled=true; btn.textContent='변환 중…';
   try{
-    const r=await fetch('/api/convert/pdf2docx',{method:'POST',body:await f.arrayBuffer(),headers:{'X-ECUALM':'1','X-Filename':encodeURIComponent(f.name)}});
+    const r=await fetch('/api/convert/pdf2docx',{method:'POST',body:await f.arrayBuffer(),headers:{'X-ECUALM':'1','X-Filename':encodeURIComponent(f.name),'X-Convert-Mode':mode||'structure'}});
     if(!r.ok){ const j=await r.json().catch(()=>({})); throw new Error(j.error||r.status); }
     const st=JSON.parse(r.headers.get('X-Convert-Stats')||'{}'), a=document.createElement('a');
     a.href=URL.createObjectURL(await r.blob()); a.download=f.name.replace(/\.pdf$/i,'')+'.docx'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),5000);
@@ -2024,7 +2070,9 @@ async function pdfToWord(f, btn){
   btn.disabled=false; btn.textContent=label;
 }
 $('#impFile').addEventListener('change',e=>{ const f=e.target.files[0]; $('#impPdf').hidden=!(f&&/\.pdf$/i.test(f.name)&&atLeast('engineer')); });
-$('#impToWord').onclick=()=>pdfToWord($('#impFile').files[0],$('#impToWord'));
+$('#impToWord').onclick=async()=>{ const f=$('#impFile').files[0]; if(!f) return;
+  const v=await formDlg({title:'PDF → Word 변환',desc:'어떤 Word 파일이 필요한지 고르세요.',ok:'변환',fields:[{k:'mode',label:'변환 방식',type:'select',value:'structure',options:[['structure','구조 우선 — 제목·번호·표를 Word 스타일로 (요구사항 가져오기용)'],['layout','원본 모양 유지 — 쪽 나눔·글자 크기·들여쓰기·표 너비·머리글/바닥글']]}]});
+  if(v) pdfToWord(f,$('#impToWord'),v.mode); };
 
 // ---------------- communication record shortcut (baseline / session -> COM record) ----------------
 async function comRecord(type,ref,title){
@@ -2494,8 +2542,8 @@ async function viewChanges(){
 }
 // ---------------- SUP.1 · SUP.8 · SUP.9 · SUP.10 ----------------
 const SP={data:null,tab:'overview',flt:{},q:''};
-const SUP_TABS=[['overview','개요'],['PR','문제 · SUP.9'],['CR','변경 요청 · SUP.10'],['QA','품질 보증 · SUP.1'],['REL','형상·릴리스 · SUP.8'],['COM','전달·합의'],['RSK','리스크 · MAN.5'],['ENG','분석·전략·밸리데이션']];
-const SUP_GROUP={QA:['QA','QF'],ENG:['AA','STR','VAL']};
+const SUP_TABS=[['overview','개요'],['PR','문제 · SUP.9'],['CR','변경 요청 · SUP.10'],['QA','품질 보증 · SUP.1'],['REL','형상·릴리스 · SUP.8'],['COM','전달·합의'],['RSK','리스크 · MAN.5'],['FS','기능 안전'],['ENG','분석·전략·밸리데이션']];
+const SUP_GROUP={FS:['SG','SA'],QA:['QA','QF'],ENG:['AA','STR','VAL']};
 $('#btnSup').onclick=()=>{view={kind:'sup'};render();};
 function viewSup(){ if(view.rid) return viewRecord(view.rid); return viewSupList(); }
 const stCls=(k,s)=>({closed:'approved',verified:'approved',released:'approved',done:'approved',rejected:'deleted',duplicate:'deleted',deferred:'warn',approved:'review',review:'review'}[s]||(['new','submitted','open','planned','draft'].includes(s)?'draft':'review'));
@@ -2540,6 +2588,15 @@ function supTable(rows){
     <td>${esc(r.owner||'—')}</td><td class="mono" style="white-space:nowrap">${esc(r.due||'')}${r.overdue?' <span class="chip err">초과</span>':''}</td><td class="muted" style="white-space:nowrap">${fmtT(r.updated)}</td></tr>`).join('')}</table></div>`;
 }
 function bindRec(root){ root.querySelectorAll('[data-rec]').forEach(e=>e.onclick=ev=>{ev.stopPropagation();view={kind:'sup',rid:e.dataset.rec};render();}); bindOpen(root); }
+async function fsSummary(){
+  let D; try{ D=await api('/api/safety'); }catch(e){ return; } const el=$('#fsSum'); if(!el) return; const K=D.kpi, ac=a=>a==='D'||a==='C'?'err':a==='B'||a==='A'?'warn':'';
+  el.innerHTML=`<div class="cards"><div class="card"><b>${K.goals}</b>안전 목표</div><div class="card"><b>${K.safety_reqs}</b>안전 요구사항 (ASIL A~D)</div><div class="card ${K.mismatch?'warn':''}"><b>${K.mismatch}</b>ASIL 산정 불일치</div><div class="card ${K.unrealized?'warn':''}"><b>${K.unrealized}</b>구현 요구 없는 목표</div><div class="card ${K.lowered?'warn':''}"><b>${K.lowered}</b>근거 없는 ASIL 하향</div><div class="card ${K.unverified?'warn':''}"><b>${K.unverified}</b>TC 없는 안전 요구</div></div>
+   <div class="pnl" style="margin-bottom:14px"><div class="row"><h3>ASIL 분포</h3><span class="muted" style="font-size:12px">요구사항 표의 ASIL 열 기준</span></div>
+     <table class="list"><tr><th>단계</th>${D.levels.map(l=>`<th>${l==='QM'||l==='미지정'?l:'ASIL '+l}</th>`).join('')}</tr>${D.matrix.map(m=>`<tr><td><b>${esc(m.aspice)}</b></td>${D.levels.map(l=>`<td>${m[l]||'<span class="muted">0</span>'}</td>`).join('')}</tr>`).join('')||'<tr><td colspan="7" class="muted">요구사항이 없습니다</td></tr>'}</table></div>
+   ${D.goals.length?`<div class="pnl" style="margin-bottom:14px"><div class="row"><h3>안전 목표 → 안전 요구사항</h3></div><table class="list"><tr><th>안전 목표</th><th>S/E/C</th><th>ASIL</th><th>안전 상태 · FTTI</th><th>구현 요구사항</th></tr>${D.goals.map(g=>`<tr><td><b class="rec" data-rec="${esc(g.id)}" style="cursor:pointer;color:var(--accent)">${esc(g.id)}</b> ${esc(g.safety_goal||g.title)}</td><td class="mono" style="font-size:12px">${esc(g.sec)}</td><td><span class="chip ${ac(g.asil)}">${esc(g.asil)}</span>${g.computed&&g.computed!==g.asil?`<div style="font-size:11.5px;color:var(--warn)">산정값 ${esc(g.computed)}</div>`:''}</td><td style="font-size:12.5px">${esc(g.safe_state||'—')}${g.ftti?` · ${esc(g.ftti)}`:''}</td><td>${g.reqs.map(r=>`<span class="id" data-open="${esc(r.id)}" style="--c:${tcolor(r.type)};cursor:pointer" title="${esc(r.title)}">${esc(r.id)}</span><span class="chip ${ac(r.asil)}" style="margin:0 8px 0 2px">${esc(r.asil||'미지정')}${r.decomp?' 분해':''}</span>`).join('')||'<span class="chip warn">없음</span>'}</td></tr>`).join('')}</table></div>`:''}
+   ${D.findings.filter(f=>f.sev==='warn').length?`<div class="pnl" style="margin-bottom:14px"><div class="row"><h3>확인이 필요한 항목</h3><span class="muted" style="font-size:12px">${D.findings.filter(f=>f.sev==='warn').length}건</span></div>${D.findings.filter(f=>f.sev==='warn').slice(0,30).map(f=>`<div class="lk" ${f.item&&S.byId[f.item]?`data-open="${esc(f.item)}" style="cursor:pointer"`:''}><span class="t">${esc(f.msg)}</span></div>`).join('')}</div>`:''}`;
+  bindOpen(el); bindRec(el);
+}
 function supList(kind){
   const D=SP.data, K=D.kinds, kinds=SUP_GROUP[kind]||[kind];
   const f=SP.flt[kind]||(kind==='REL'?'all':'open'), q=SP.q.toLowerCase();
@@ -2552,13 +2609,14 @@ function supList(kind){
       ${atLeast(kk.create_role)?`<button class="btn primary sm" data-new="${k}">새 ${esc(kk.label)}</button>`:''}<a class="btn sm" href="/api/sup/export/${k}">Excel</a></div>
       ${rows.length?supTable(rows):`<div class="muted" style="font-size:12.5px;padding:10px 0">${n.all?'조건에 맞는 기록 없음':kindEmpty(k)}</div>`}</div>`;
   }
-  $('#supBody').innerHTML=`<div class="filters"><div class="fchips">${[['open','미결'],['closed','종결'],['all','전체']].map(([v,l])=>`<button data-fl="${v}" class="${f===v?'on':''}" aria-pressed="${f===v}">${l}</button>`).join('')}</div><input id="spQ" placeholder="검색 (ID, 제목, 담당)" value="${esc(SP.q)}" style="flex:1;min-width:160px"></div>${html}`;
+  $('#supBody').innerHTML=`<div class="filters"><div class="fchips">${[['open','미결'],['closed','종결'],['all','전체']].map(([v,l])=>`<button data-fl="${v}" class="${f===v?'on':''}" aria-pressed="${f===v}">${l}</button>`).join('')}</div><input id="spQ" placeholder="검색 (ID, 제목, 담당)" value="${esc(SP.q)}" style="flex:1;min-width:160px"></div>${kind==='FS'?'<div id="fsSum"></div>':''}${html}`;
+  if(kind==='FS') fsSummary();
   $('#supBody').querySelectorAll('[data-fl]').forEach(b=>b.onclick=()=>{SP.flt[kind]=b.dataset.fl;supList(kind);});
   $('#spQ').oninput=e=>{SP.q=e.target.value;clearTimeout(SP._t);SP._t=setTimeout(()=>{supList(kind);const i=$('#spQ');i.focus();i.setSelectionRange(i.value.length,i.value.length);},250);};
   $('#supBody').querySelectorAll('[data-new]').forEach(b=>b.onclick=()=>newRecord(b.dataset.new));
   bindRec($('#supBody'));
 }
-const kindEmpty=k=>({COM:'전달·합의 기록이 없습니다. 베이스라인·요구사항 명세·검증 결과를 누구에게 어떻게 전달했고 무엇을 합의했는지 남기세요 (PAM 4.0 각 프로세스의 마지막 BP).',RSK:'리스크가 없습니다. 기술·일정·공급사 리스크를 등록하고 발생 가능성 × 영향도로 관리하세요.',AA:'아키텍처 분석 기록이 없습니다. 자원 사용량·타이밍·인터페이스·안전 분석 결과를 남기세요 (SYS.3 / SWE.2 / HWE.2).',STR:'프로세스 전략이 없습니다. 능력 수준 2 를 목표로 하면 프로세스별 목표·전략·책임을 정의하세요 (검증 전략 포함).',VAL:'밸리데이션 수단이 없습니다. 최종 사용 환경에서 고객 요구를 확인하는 방법을 정의하세요 (VAL.1).',PR:'문제 기록이 없습니다. 테스트 세션의 FAIL 행에서 "문제 등록"을 누르거나 여기서 새로 만드세요.',CR:'변경 요청이 없습니다. 문제 기록에서 "변경 요청 만들기"를 누르거나 새로 만드세요.',QA:'QA 점검이 없습니다. 단계(SYS2, SWE1 …)나 프로세스(SUP.8, MAN.3 …)를 대상으로 점검을 만들면 체크리스트가 자동으로 채워집니다.',QF:'QA 지적이 없습니다. 점검 체크리스트의 NOK 항목에서 만들 수 있습니다.',REL:'릴리스 기록이 없습니다.'}[k]);
+const kindEmpty=k=>({SG:'안전 목표가 없습니다. 위험원 분석(HARA) 결과를 S·E·C 와 ASIL, 안전 목표로 등록하고 이를 구현하는 안전 요구사항을 연결하세요.',SA:'안전 분석 기록이 없습니다. FMEA·FTA·DFA 의 고장 모드와 안전 메커니즘을 남기세요.',COM:'전달·합의 기록이 없습니다. 베이스라인·요구사항 명세·검증 결과를 누구에게 어떻게 전달했고 무엇을 합의했는지 남기세요 (PAM 4.0 각 프로세스의 마지막 BP).',RSK:'리스크가 없습니다. 기술·일정·공급사 리스크를 등록하고 발생 가능성 × 영향도로 관리하세요.',AA:'아키텍처 분석 기록이 없습니다. 자원 사용량·타이밍·인터페이스·안전 분석 결과를 남기세요 (SYS.3 / SWE.2 / HWE.2).',STR:'프로세스 전략이 없습니다. 능력 수준 2 를 목표로 하면 프로세스별 목표·전략·책임을 정의하세요 (검증 전략 포함).',VAL:'밸리데이션 수단이 없습니다. 최종 사용 환경에서 고객 요구를 확인하는 방법을 정의하세요 (VAL.1).',PR:'문제 기록이 없습니다. 테스트 세션의 FAIL 행에서 "문제 등록"을 누르거나 여기서 새로 만드세요.',CR:'변경 요청이 없습니다. 문제 기록에서 "변경 요청 만들기"를 누르거나 새로 만드세요.',QA:'QA 점검이 없습니다. 단계(SYS2, SWE1 …)나 프로세스(SUP.8, MAN.3 …)를 대상으로 점검을 만들면 체크리스트가 자동으로 채워집니다.',QF:'QA 지적이 없습니다. 점검 체크리스트의 NOK 항목에서 만들 수 있습니다.',REL:'릴리스 기록이 없습니다.'}[k]);
 async function newRecord(kind,preset={}){
   const kk=SP.data.kinds[kind], req=kk.fields.filter(f=>f.required||['target_release','due'].includes(f.key));
   const fs=[{k:'title',label:'제목',value:preset.title||'',req:true},...req.map(f=>f.type==='enum'?{k:'f_'+f.key,label:f.label,type:'select',value:preset['f_'+f.key]||f.options[0],options:f.options.map(o=>[o,o])}:{k:'f_'+f.key,label:f.label+(f.help?` — ${f.help}`:''),type:f.type==='long'?'textarea':f.type==='num'?'number':f.type==='date'?'date':'text',value:preset['f_'+f.key]||'',req:f.required&&f.type!=='num'}),

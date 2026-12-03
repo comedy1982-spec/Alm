@@ -135,8 +135,11 @@ def _chapters(repo: Repo, docs: list[str], st: dict, n: int, up, down, loose: li
             cur["items"].append(i)
             cur["count"] += 1
     sub = [x for x in sub if any(i["type"] != "HDG" for i in x["items"])]
+    # cover page, table of contents, revision history ...: shown folded, they carry no requirement
+    first_req = next((k for k, x in enumerate(sub) if x["count"]), len(sub))
     for k, x in enumerate(sub, 1):
         x["number"] = f"{n}.{k}"
+        x["front"] = not x["count"] and (k - 1 < first_req or bool(re.search(r"목\s*차|개정\s*이력|변경\s*이력|승인|contents|revision|history|머리말", x["title"], re.I)))
     return sub
 
 

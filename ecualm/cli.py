@@ -463,7 +463,7 @@ def cmd_pdf2docx(args):
     from . import pdf2docx
     src = Path(args.pdf)
     out = Path(args.out) if args.out else src.with_suffix(".docx")
-    st = pdf2docx.convert(src, out)
+    st = (pdf2docx.convert_layout if getattr(args, 'layout', False) else pdf2docx.convert)(src, out)
     print(out)
     print(f"{st['pages']}쪽 → 제목 {st['headings']} · 문단 {st['paragraphs']} · 표 {st['tables']} · 그림 {st['figures']}")
 
@@ -546,7 +546,7 @@ def main(argv=None):
     p.add_argument("--copy-settings", action="store_true", help="기본 프로젝트의 alm.json·AI 설정을 복사")
     p.set_defaults(fn=cmd_project)
     p = sub.add_parser("pdf2docx", help="PDF 를 편집 가능한 Word(.docx)로 변환")
-    p.add_argument("pdf"); p.add_argument("--out"); p.set_defaults(fn=cmd_pdf2docx)
+    p.add_argument("pdf"); p.add_argument("--out"); p.add_argument("--layout", action="store_true", help="원본 모양(글자 크기·들여쓰기·쪽 나눔) 유지"); p.set_defaults(fn=cmd_pdf2docx)
     p = sub.add_parser("backup", help="프로젝트 데이터(.alm DB·증빙·이미지·alm.json) zip 백업"); p.add_argument("out")
     p.set_defaults(fn=cmd_backup)
     p = sub.add_parser("restore", help="백업 zip 복원 (기존 .alm 은 .alm.bak 으로 이동)"); p.add_argument("zip")
