@@ -1236,7 +1236,9 @@ def test_launcher_requirements_match_pyproject():
     assert got == want, (got, want)
     for f in ("run_windows.bat", "run_linux.sh", "run_mac.command"):
         body = root.joinpath(f).read_text(encoding="utf-8")
-        assert "requirements.txt" in body and "install -e" not in body.replace('do "pip install -e"', ""), f
+        assert "requirements.txt" in body, f
+        bad = [l for l in body.splitlines() if re.search(r"-m pip install\b.*\s-e\s", l)]
+        assert not bad, (f, bad)            # no editable install: old pip cannot do it without setup.py
 
 
 if __name__ == "__main__":
