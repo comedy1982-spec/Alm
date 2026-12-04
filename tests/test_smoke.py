@@ -1,6 +1,9 @@
 """End-to-end smoke test:  python -m pytest tests  (or python tests/test_smoke.py)"""
 from pathlib import Path
 import re
+import urllib.error
+import time
+import json
 import sys
 import tempfile
 
@@ -1332,6 +1335,48 @@ def test_source_compare_figures_reasons_order():
         assert dl["id"] in A and dl["id"] not in Cs
 
 
+def test_server_replaces_old_instance_and_reports_stale_code():
+    """A second start stops the ECU-ALM server already on the port; /api/state says when the code on disk changed."""
+    import socket, threading, urllib.request
+    from ecualm import server as SV
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td); write_default_config(root)
+        c = json.loads((root / "alm.json").read_text(encoding="utf-8")); c["auth"] = {"enabled": False}
+        (root / "alm.json").write_text(json.dumps(c), encoding="utf-8")
+        sk = socket.socket(); sk.bind(("127.0.0.1", 0)); port = sk.getsockname()[1]; sk.close()
+        t1 = threading.Thread(target=SV.serve, args=(root, "127.0.0.1", port), daemon=True); t1.start()
+        for _ in range(40):
+            try:
+                v1 = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=1).read()); break
+            except Exception:
+                time.sleep(0.1)
+        assert v1["app"] == "ecu-alm" and v1["stale"] is False
+        st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state").read())
+        assert st["server"]["code"] == SV.STARTED_CODE
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}", method="POST")
+        try:
+            urllib.request.urlopen(req); assert False                         # no app header -> refused
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+        first = SV.SERVER["httpd"]
+        t2 = threading.Thread(target=SV.serve, args=(root, "127.0.0.1", port), daemon=True); t2.start()
+        t1.join(10)
+        assert not t1.is_alive()                                             # the first server stopped
+        for _ in range(40):
+            if SV.SERVER["httpd"] is not first:
+                break
+            time.sleep(0.1)
+        assert SV.SERVER["httpd"] is not first
+        assert json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=2).read())["app"] == "ecu-alm"
+        orig = SV.STARTED_CODE
+        try:
+            SV.STARTED_CODE = "older"
+            assert SV.server_info()["stale"] is True
+        finally:
+            SV.STARTED_CODE = orig
+        SV.SERVER["httpd"].shutdown(); t2.join(10)
+
+
 if __name__ == "__main__":
     test_assistant_local_and_llm()
     test_revision_flow()
@@ -1359,4 +1404,5 @@ if __name__ == "__main__":
     test_launcher_requirements_match_pyproject()
     test_windows_ca_bundle_for_pip()
     test_source_compare_figures_reasons_order()
+    test_server_replaces_old_instance_and_reports_stale_code()
     print("OK")

@@ -4,6 +4,7 @@ from __future__ import annotations
 import http.cookies
 import json
 import mimetypes
+import os
 import sys
 import tempfile
 import threading
@@ -37,6 +38,30 @@ POST_ROLE = {"/api/chat": "viewer", "/api/auth/logout": "viewer", "/api/auth/pas
              "/api/projects/rename": "manager"}
 PROJ_COOKIE = "ecualm_proj"
 PUBLIC_POST = {"/api/auth/login", "/api/auth/setup"}
+
+
+def code_signature() -> str:
+    """Fingerprint of the program's Python files. Taken once at start and compared with the files on disk,
+    so a server that keeps running after an update (git pull) can say so: the page is read fresh from disk
+    on every request, the Python code only at start."""
+    import hashlib
+    h = hashlib.sha1()
+    for f in sorted(Path(__file__).parent.rglob("*.py")):
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        h.update(f"{f.relative_to(Path(__file__).parent)}:{st.st_size}:{st.st_mtime_ns};".encode())
+    return h.hexdigest()[:12]
+
+
+STARTED_CODE = code_signature()
+SERVER = {"httpd": None}
+
+
+def server_info() -> dict:
+    disk = code_signature()
+    return {"code": STARTED_CODE, "on_disk": disk, "stale": disk != STARTED_CODE, "pid": os.getpid()}
 
 
 def _pub(u: dict | None) -> dict | None:
@@ -200,6 +225,8 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                 path = p.path
                 if path in ("/", "/index.html"):
                     return self._send(200, (WEB / "index.html").read_bytes(), "text/html; charset=utf-8")
+                if path == "/api/version":            # no sign-in: the launcher asks before starting a new server
+                    return self._send(200, {"app": "ecu-alm", **server_info()})
                 user, _how = self._who()
                 if path == "/api/auth/state":
                     return self._send(200, {"enabled": auth_on, "setup": auth_on and auth.count() == 0,
@@ -446,6 +473,7 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                     with LOCK:
                         st = state_payload(repo, self.cfg)
                     st["me"] = _pub(user); st["auth"] = auth_on; st["project_id"] = pid
+                    st["server"] = server_info()
                     return self._send(200, st)
                 if path.startswith("/api/item/"):
                     iid = urllib.parse.unquote(path[len("/api/item/"):])
@@ -500,6 +528,15 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
         def do_POST(self):
             try:
                 path = urllib.parse.urlparse(self.path).path
+                if path == "/api/shutdown":
+                    # Only from this PC and only with the app's own header (a web page cannot send it cross-site):
+                    # the launcher stops a server left running from before an update, then starts the new code.
+                    if not is_loopback(self.client_address[0]) or self.headers.get("X-ECUALM") != "1":
+                        return self._send(403, {"error": "이 PC 에서만 종료할 수 있습니다"})
+                    self._send(200, {"stopping": True, "pid": os.getpid()})
+                    if SERVER["httpd"]:
+                        threading.Thread(target=SERVER["httpd"].shutdown, daemon=True).start()
+                    return None
                 cfg = self.cfg
                 who, how = (None, "") if path in PUBLIC_POST else self._who()
                 if path not in PUBLIC_POST:
@@ -807,11 +844,50 @@ class _Server(ThreadingHTTPServer):
     allow_reuse_address = sys.platform != "win32"
 
 
-def serve(root: Path, host: str = "127.0.0.1", port: int = 8765):
+def _stop_old_server(host: str, port: int) -> str:
+    """If an ECU-ALM server already holds the port (typically started before an update), ask it to stop.
+    Returns what happened, for the console."""
+    import urllib.request
+    base = f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{port}"
     try:
-        httpd = _Server((host, port), make_handler(Path(root)))
-    except OSError as e:
-        raise SystemExit(f"포트 {port} 를 열 수 없습니다 ({e}). 이미 ECU-ALM 서버가 떠 있으면 그 창을 닫거나 --port 로 다른 포트를 쓰세요.")
+        with urllib.request.urlopen(base + "/api/version", timeout=2) as r:
+            info = json.loads(r.read().decode() or "{}")
+        if info.get("app") != "ecu-alm":
+            return "other"
+    except Exception:
+        return "unknown"            # not ECU-ALM, or an ECU-ALM from before this check existed
+    try:
+        req = urllib.request.Request(base + "/api/shutdown", data=b"{}", method="POST",
+                                     headers={"X-ECUALM": "1", "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=3).read()
+    except Exception:
+        return "refused"
+    return "stopped"
+
+
+def serve(root: Path, host: str = "127.0.0.1", port: int = 8765):
+    httpd = None
+    for attempt in range(2):
+        try:
+            httpd = _Server((host, port), make_handler(Path(root)))
+            break
+        except OSError as e:
+            if attempt == 0:
+                what = _stop_old_server(host, port)
+                if what == "stopped":
+                    print(f"포트 {port} 에서 실행 중이던 이전 ECU-ALM 서버를 종료하고 새로 시작합니다...")
+                    for _ in range(20):
+                        time.sleep(0.25)
+                        try:
+                            httpd = _Server((host, port), make_handler(Path(root)))
+                            break
+                        except OSError:
+                            continue
+                    if httpd:
+                        break
+            raise SystemExit(f"포트 {port} 를 열 수 없습니다 ({e}). 이미 ECU-ALM 서버가 떠 있으면 그 창(검은 명령 창)을 닫고 다시 실행하거나, "
+                             f"--port 로 다른 포트를 쓰세요.")
+    SERVER["httpd"] = httpd
     print(f"ECU-ALM web UI: http://{host}:{port}  (Ctrl+C 로 종료)")
     cfg = load_config(Path(root))
     if cfg.get("auth", {}).get("enabled", True):
@@ -823,3 +899,5 @@ def serve(root: Path, host: str = "127.0.0.1", port: int = 8765):
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        httpd.server_close()                  # free the port at once for the server that replaces this one

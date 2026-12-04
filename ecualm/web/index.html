@@ -343,6 +343,7 @@ details.front[open]>summary{margin-bottom:8px;color:var(--ink)}
 #bellN{display:inline-block;margin-left:6px;min-width:18px;padding:0 5px;border-radius:9px;background:var(--muted);color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center}
 #bellN.urg{background:var(--err)}
 .lk.nt{cursor:pointer;align-items:flex-start}.lk.nt:hover,.lk.nt:focus{background:var(--soft);outline:none}
+#staleBar{position:sticky;top:0;z-index:50;background:var(--warn);color:#111;padding:8px 16px;font-size:13px;text-align:center}
 .dynwrap{overflow-x:auto}
 svg.dyn{display:block;max-width:none}
 svg.dyn .dl{stroke:var(--line);stroke-width:1.5;stroke-dasharray:4 4}
@@ -893,8 +894,17 @@ async function api(path, body){
   if(!r.ok) throw new Error(j.error||r.status); return j;
 }
 async function load(){ await loadState(); render(); }
+function staleBanner(){ // the page is read fresh on every request, the server's Python code only at start
+  if(STATIC) return; const sv=S.server; let b=$('#staleBar');
+  const msg=!sv?'서버가 이 화면보다 이전 버전으로 실행 중입니다 (업데이트 전에 켠 서버). 그림 위치·분류 사유 같은 새 기능이 동작하지 않습니다.'
+    :sv.stale?'프로그램 파일이 업데이트됐지만 서버는 이전 코드로 실행 중입니다.':'';
+  if(!msg){ if(b) b.remove(); return; }
+  if(!b){ b=document.createElement('div'); b.id='staleBar'; b.setAttribute('role','alert'); document.body.prepend(b); }
+  b.innerHTML=`<b>서버를 다시 시작하세요.</b> ${msg} 열려 있는 ECU-ALM 명령 창(검은 창)을 닫고 실행기(run_windows.bat)를 다시 실행하세요.`;
+}
 async function loadState(){ // data only: the screen stays as it is (used where a redraw would lose the place)
   S = STATIC ? STATIC.state : await api('/api/state');
+  staleBanner();
   S.byId=Object.fromEntries(S.items.map(i=>[i.id,i])); S.up={}; S.down={};
   for(const l of S.links){(S.up[l.src]||=[]).push(l);(S.down[l.dst]||=[]).push(l);}
   S.stageById=Object.fromEntries(S.stages.map(s=>[s.id,s]));

@@ -214,7 +214,7 @@ def _hint(loc: str) -> list[int]:
     return list(range(a, b + 1))
 
 
-CACHE = "locs3"          # bump when what locate() returns changes, so old caches are rebuilt
+CACHE = "locs4"          # bump when what locate() returns changes, so old caches are rebuilt
 
 
 def _figure_regions(page) -> list[list[float]]:
@@ -290,6 +290,7 @@ def locate(repo, iid: str, force: bool = False, cfg: dict | None = None) -> dict
     with fitz.open(pdf) as doc:
         pages = [_page_chars(p) for p in doc]
         regions = [_figure_regions(p) for p in doc]
+        heights = [p.rect.height for p in doc]
     used = set()
     # concatenated stream so a requirement may run over a page break
     stream, owner, offs = "", [], []
@@ -345,7 +346,7 @@ def locate(repo, iid: str, force: bool = False, cfg: dict | None = None) -> dict
                     spans.setdefault(pi, []).append(b)
         out["locs"][it["id"]] = [{"page": pi, "rects": _merge(bx)} for pi, bx in sorted(spans.items())]
         cursor = k
-    _place_figures(items, out, regions, stream, owner, offs, used)
+    _place_figures(items, out, regions, stream, owner, heights, used)
     out["order"] = _order(items, out["locs"])
     repo.con.execute("INSERT INTO source_cache VALUES(?,?,?,?) ON CONFLICT(import_id, kind) DO UPDATE SET data=excluded.data, at=excluded.at",
                      (iid, CACHE, json.dumps(out, ensure_ascii=False), time.time()))
@@ -353,14 +354,25 @@ def locate(repo, iid: str, force: bool = False, cfg: dict | None = None) -> dict
     return out
 
 
-def _place_figures(items, out, regions, stream, owner, offs, used) -> None:
-    """A figure is the picture region nearest to its caption on the same page; a figure without a caption
-    takes the first free picture region after the item before it."""
-    after = (0, 0.0)                                      # where the previous item ends: (page, y)
+def _place_figures(items, out, regions, stream, owner, heights, used) -> None:
+    """Give each figure item a picture region on the pages.
+
+    Positions are measured along the document flow (pages stacked), and figures keep their order: a figure
+    only takes a region after the one the figure before it took. With a caption, the region that ends just
+    before the caption wins (captions sit under pictures, also when the caption was pushed onto the next
+    page); a region just after the caption comes second. Without a caption, the first free region after
+    the text before the figure is taken."""
+    top = [0.0]
+    for h in heights:
+        top.append(top[-1] + h)
+    flow = lambda pg, y: top[pg] + y
+    regs = [(flow(pg, r[1]), flow(pg, r[3]), pg, n, r) for pg, rs in enumerate(regions) for n, r in enumerate(rs)]
+    regs.sort()
+    last_fig, after = -1.0, 0.0                           # flow end of the previous figure / of the previous item
     for it in sorted(items, key=lambda x: x["ord"]):
         L = out["locs"].get(it["id"])
         if L:
-            after = (L[-1]["page"], max(r[3] for r in L[-1]["rects"]))
+            after = flow(L[-1]["page"], max(r[3] for r in L[-1]["rects"]))
         if it["type"] != "FIG":
             continue
         cap = _norm(it.get("caption") or "")
@@ -371,36 +383,36 @@ def _place_figures(items, out, regions, stream, owner, offs, used) -> None:
                 pi = owner[k][0]
                 bx = [b for p, b in owner[k:k + min(len(cap), 40)] if p == pi]
                 cap_page, cap_box = pi, [min(b[0] for b in bx), min(b[1] for b in bx), max(b[2] for b in bx), max(b[3] for b in bx)]
+        free = [g for g in regs if (g[2], g[3]) not in used and g[0] > last_fig - 1]
         best = None
-        if cap_page is not None:
-            for pg in (cap_page, cap_page - 1, cap_page + 1):
-                if not 0 <= pg < len(regions):
-                    continue
-                for n, r in enumerate(regions[pg]):
-                    if (pg, n) in used:
-                        continue
-                    if pg == cap_page:
-                        gap = min(abs(cap_box[1] - r[3]), abs(r[1] - cap_box[3]))
-                    else:
-                        gap = 400 + (r[1] if pg > cap_page else 800 - r[3])
-                    if best is None or gap < best[0]:
-                        best = (gap, pg, n, r)
+        if cap_box:
+            c0, c1 = flow(cap_page, cap_box[1]), flow(cap_page, cap_box[3])
+            for g in free:
+                if g[1] <= c0 + 4:                        # picture above the caption
+                    d = c0 - g[1]
+                elif g[0] >= c1 - 4:                      # picture below the caption
+                    d = g[0] - c1 + 60
+                else:
+                    d = 0
+                if d < 900 and (best is None or d < best[0]):
+                    best = (d, g)
         else:
-            for pg in range(after[0], len(regions)):
-                for n, r in enumerate(regions[pg]):
-                    if (pg, n) not in used and (pg > after[0] or r[1] >= after[1] - 4):
-                        best = (0, pg, n, r); break
-                if best:
-                    break
+            nxt = [g for g in free if g[0] >= after - 4]
+            if nxt:
+                best = (0, nxt[0])
         if not best:
             out["missing"].append(it["id"]); continue
-        _, pg, n, r = best
+        _, (f0, f1, pg, n, r) = best
         used.add((pg, n))
-        rects = [[round(v, 1) for v in r]]
-        if cap_box and cap_page == pg:
-            rects.append([round(v, 1) for v in cap_box])
-        out["locs"][it["id"]] = [{"page": pg, "rects": rects}]
-        after = (pg, max(r[3], cap_box[3] if cap_box and cap_page == pg else 0))
+        last_fig = f1
+        L = [{"page": pg, "rects": [[round(v, 1) for v in r]]}]
+        if cap_box:
+            if cap_page == pg:
+                L[0]["rects"].append([round(v, 1) for v in cap_box])
+            else:
+                L.append({"page": cap_page, "rects": [[round(v, 1) for v in cap_box]]})
+        out["locs"][it["id"]] = L
+        after = max(f1, flow(cap_page, cap_box[3]) if cap_box else 0)
 
 
 # ---------------------------------------------------------------- structural HTML when no PDF can be made
