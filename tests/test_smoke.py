@@ -1,6 +1,7 @@
 """End-to-end smoke test:  python -m pytest tests  (or python tests/test_smoke.py)"""
 from pathlib import Path
 import re
+import sys
 import tempfile
 
 from ecualm import ops
@@ -1241,6 +1242,34 @@ def test_launcher_requirements_match_pyproject():
         assert not bad, (f, bad)            # no editable install: old pip cannot do it without setup.py
 
 
+def test_windows_ca_bundle_for_pip():
+    """winca.py: pip's bundle plus the certificates Windows trusts for server authentication, as PEM."""
+    import ssl, subprocess
+    from ecualm import winca
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        ders = []
+        for n in ("corp-root", "other"):
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", f"/CN={n}",
+                            "-keyout", str(td / f"{n}.key"), "-out", str(td / f"{n}.der"), "-outform", "DER"],
+                           check=True, capture_output=True)
+            ders.append((td / f"{n}.der").read_bytes())
+        stores = {"ROOT": [(ders[0], "x509_asn", True), (ders[0], "x509_asn", True), (b"x", "pkcs_7_asn", True)],
+                  "CA": [(ders[1], "x509_asn", {"1.3.6.1.5.5.7.3.3"})]}          # code signing only -> left out
+        out = td / "ca-bundle.pem"
+        assert winca.build(out, lambda s: stores[s]) == 1
+        pem = out.read_text(encoding="ascii")
+        if winca.pip_bundle():
+            assert pem.count("BEGIN CERTIFICATE") > 100                      # pip's own bundle is kept
+        assert ssl.DER_cert_to_PEM_cert(ders[0]) in pem and ssl.DER_cert_to_PEM_cert(ders[1]) not in pem
+        ssl.create_default_context(cafile=str(out))                          # loads as a CA file
+        stores["CA"] = [(ders[1], "x509_asn", {"1.3.6.1.5.5.7.3.1"})]        # server authentication -> added
+        assert winca.build(out, lambda s: stores[s]) == 2
+        assert winca.build(td / "none.pem", lambda s: []) == 0 and not (td / "none.pem").exists()
+        r = subprocess.run([sys.executable, "-I", str(Path(winca.__file__)), str(td / "x.pem")], capture_output=True, text=True)
+        assert r.returncode == (0 if hasattr(ssl, "enum_certificates") else 2), r.stdout
+
+
 if __name__ == "__main__":
     test_assistant_local_and_llm()
     test_revision_flow()
@@ -1266,4 +1295,5 @@ if __name__ == "__main__":
     test_reuse_bulk_release()
     test_evidence_safety_notify_layout()
     test_launcher_requirements_match_pyproject()
+    test_windows_ca_bundle_for_pip()
     print("OK")

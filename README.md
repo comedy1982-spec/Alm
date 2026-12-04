@@ -24,7 +24,8 @@ Python 을 찾는 순서 (Windows): `ECUALM_PYTHON` 환경변수 → `py -3` 런
 - Python 을 지우거나 버전을 올려 `.venv` 가 동작하지 않으면 실행기가 알아서 다시 만듭니다.
 - 실행기는 프로그램을 이 폴더에서 바로 실행하고 `requirements.txt` 의 라이브러리만 `.venv` 에 설치합니다. 그래서 Python 3.9 초기 버전에 딸린 구버전 pip 에서도 설치됩니다 (예전의 `File "setup.py" not found ... cannot be installed in editable mode` 오류).
 - **회사 PC 처럼 pypi.org 가 막힌 곳**: 실행기는 먼저 Windows 프록시 설정(자동 구성 스크립트 포함)을 읽어 다시 시도합니다. 그래도 안 되면 오프라인 묶음 `ecualm-wheels-win64.zip`(Python 3.9~3.14 용 라이브러리 전부, 약 140MB)을 `run_windows.bat` 옆에 두고 다시 실행하면 인터넷 없이 설치됩니다. 묶음은 인터넷이 되는 PC 에서 `python build_wheels_bundle.py` 로 만듭니다 (git 에는 올리지 않습니다).
-- 설치가 실패하면 pip 의 실제 오류 마지막 줄을 보여 주고, 원인에 맞는 안내만 덧붙입니다: pypi.org 에 연결이 안 되면 프록시 설정(`set HTTPS_PROXY=http://프록시:포트`), 회사망이 인증서를 바꾸면 `pip config set global.trusted-host "pypi.org files.pythonhosted.org"`. 전체 기록은 `.venv\pip-install.log`.
+- **회사망이 HTTPS 를 검사하는 경우** (`CERTIFICATE_VERIFY_FAILED`): 실행기가 pip 의 인증서 묶음에 이 PC 의 Windows 가 신뢰하는 인증서(회사 검사용 루트 인증서 포함)를 합친 `.venv\ca-bundle.pem` 을 만들어 다시 시도합니다. 인증서 검증은 켜진 채로 유지되며 (`trusted-host` 로 검증을 끄지 않습니다), 이 묶음은 이 가상환경의 pip 에만 쓰입니다. 회사 인증서가 Windows 에 없으면 IT 에서 받은 PEM 을 그 파일 끝에 덧붙이면 됩니다.
+- 설치가 실패하면 pip 의 실제 오류 마지막 줄과 원인에 맞는 안내만 보여 줍니다. 전체 기록은 `.venv\pip-install.log`.
 
 ## 작업 흐름 (ASPICE 단계 기반)
 

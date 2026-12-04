@@ -91,6 +91,8 @@ set "PIPLOG=%VENV%\pip-install.log"
 set "WHEELS=%~dp0wheels"
 set "WZIP=%~dp0ecualm-wheels-win64.zip"
 set "PIPQ=--disable-pip-version-check --no-input"
+rem A certificate bundle made on an earlier run (company HTTPS inspection) is used again.
+if exist "%VENV%\ca-bundle.pem" set "PIP_CERT=%VENV%\ca-bundle.pem"
 rem a. Offline bundle next to this file, for networks that block pypi.org.
 if exist "%WHEELS%\*.whl" goto :offline
 if not exist "%WZIP%" goto :online
@@ -106,23 +108,38 @@ echo  The offline bundle does not match this version - trying the internet inste
 
 :online
 rem b. From pypi.org.
+set "TRIED_CA="
+set "TRIED_PROXY="
 echo  Installing libraries - first run or after an update, takes a few minutes...
+:pipretry
 "%PY%" -m pip install %PIPQ% -q --retries 0 --timeout 10 --upgrade pip >nul 2>&1
 "%PY%" -m pip install %PIPQ% --retries 2 --timeout 30 -r "%~dp0requirements.txt" > "%PIPLOG%" 2>&1
 if not errorlevel 1 goto :pipok
-rem c. Company networks: pip does not read proxy auto-configuration, Windows does.
+rem c. HTTPS inspection: trust what Windows trusts, with certificate checks still on.
+if defined TRIED_CA goto :tryproxy
+findstr /i /c:"CERTIFICATE_VERIFY_FAILED" /c:"SSLError" /c:"SSL:" "%PIPLOG%" >nul 2>&1
+if errorlevel 1 goto :tryproxy
+set "TRIED_CA=1"
+echo  pip does not trust the certificate of pypi.org - the company network inspects HTTPS.
+echo  Adding the certificates this PC trusts to pip. Certificate checks stay on...
+"%PY%" -I "%~dp0ecualm\winca.py" "%VENV%\ca-bundle.pem"
+if errorlevel 1 goto :pipfail
+set "PIP_CERT=%VENV%\ca-bundle.pem"
+goto :pipretry
+:tryproxy
+rem d. Company proxy: pip does not read proxy auto-configuration, Windows does.
+if defined TRIED_PROXY goto :pipfail
 if defined HTTPS_PROXY goto :pipfail
 findstr /i /c:"ProxyError" /c:"Max retries" /c:"Could not fetch" /c:"ConnectTimeout" /c:"NewConnectionError" /c:"getaddrinfo" /c:"Temporary failure" /c:"No matching distribution" /c:"Network is unreachable" /c:"timed out" "%PIPLOG%" >nul 2>&1
 if errorlevel 1 goto :pipfail
+set "TRIED_PROXY=1"
 set "SYSPROXY="
 for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "$u=[Uri]'https://pypi.org/simple/'; $p=[System.Net.WebRequest]::GetSystemWebProxy().GetProxy($u); if ($p.Host -ne $u.Host) { $p.GetLeftPart([UriPartial]::Authority) }"`) do set "SYSPROXY=%%P"
 if not defined SYSPROXY goto :pipfail
 echo  pypi.org was not reachable directly. Trying the Windows proxy setting: %SYSPROXY%
 set "HTTPS_PROXY=%SYSPROXY%"
 set "HTTP_PROXY=%SYSPROXY%"
-"%PY%" -m pip install %PIPQ% -q --retries 0 --timeout 10 --upgrade pip >nul 2>&1
-"%PY%" -m pip install %PIPQ% --retries 2 --timeout 30 -r "%~dp0requirements.txt" > "%PIPLOG%" 2>&1
-if errorlevel 1 goto :pipfail
+goto :pipretry
 
 :pipok
 copy /y "%~dp0requirements.txt" "%VENV%\requirements.installed" >nul
@@ -196,11 +213,12 @@ echo      run_windows.bat
 goto :end
 
 :pipssl
-echo  The company network replaces the HTTPS certificate of pypi.org, so pip does not trust it.
-echo  Easiest fix: put the offline bundle  ecualm-wheels-win64.zip  in this folder and run again.
-echo  Or tell pip to trust the package servers, then run again:
-echo      "%PY%" -m pip config set global.trusted-host "pypi.org files.pythonhosted.org"
-echo      run_windows.bat
+echo  pip still does not trust the certificate of pypi.org, even with the certificates of this PC.
+echo  The company's inspection certificate is probably not installed in Windows. Either:
+echo   - put the offline bundle  ecualm-wheels-win64.zip  in this folder and run again, or
+echo   - ask IT for the company root certificate in PEM form, append it to
+echo       %VENV%\ca-bundle.pem
+echo     and run run_windows.bat again. Certificate checks stay on either way.
 goto :end
 
 :end
