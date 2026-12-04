@@ -76,28 +76,47 @@ if errorlevel 1 goto :venvfail
 if not exist "%PY%" goto :venvfail
 
 :venvok
-rem ---- install on first run, and again whenever pyproject.toml changed (after git pull) ----
-"%PY%" -c "import ecualm" >nul 2>&1
+rem ---- libraries: installed on first run, and again whenever requirements.txt changed (after git pull) ----
+rem The program itself runs from this folder, so it is not installed as a package -
+rem that keeps old pip versions working (pip before 21.3 cannot do "pip install -e" without setup.py).
+"%PY%" -c "import docx, pdfplumber, pymupdf, openpyxl, PIL" >nul 2>&1
 if errorlevel 1 goto :install
-fc /b "%~dp0pyproject.toml" "%VENV%\pyproject.installed" >nul 2>&1
+fc /b "%~dp0requirements.txt" "%VENV%\requirements.installed" >nul 2>&1
 if errorlevel 1 goto :install
 goto :installed
 :install
-echo  Installing packages - first run or after an update, takes a few minutes...
-"%PY%" -m pip install --disable-pip-version-check --no-input -e "%~dp0."
+set "PIPLOG=%VENV%\pip-install.log"
+echo  Installing libraries - first run or after an update, takes a few minutes...
+"%PY%" -m pip install --disable-pip-version-check --no-input -q --retries 0 --timeout 10 --upgrade pip >nul 2>&1
+"%PY%" -m pip install --disable-pip-version-check --no-input --retries 2 --timeout 30 -r "%~dp0requirements.txt" > "%PIPLOG%" 2>&1
 if errorlevel 1 goto :pipfail
-copy /y "%~dp0pyproject.toml" "%VENV%\pyproject.installed" >nul
-:installed
-echo  Packages OK
-
-rem ---- start server + open browser ----
 echo.
-echo  Server: http://localhost:8765
-echo  Press Ctrl+C to stop.
-echo.
-start "" cmd /c "timeout /t 3 /nobreak >nul & start http://localhost:8765"
-"%PY%" -m ecualm serve --host 127.0.0.1 --port 8765
+echo  [ERROR] Installing the libraries failed. Last lines from pip:
+echo  ----------------------------------------------------------------
+powershell -NoProfile -Command "Get-Content -LiteralPath $env:PIPLOG -Tail 15" 2>nul || type "%PIPLOG%"
+echo  ----------------------------------------------------------------
+findstr /i /c:"CERTIFICATE_VERIFY_FAILED" /c:"SSLError" /c:"SSL:" "%PIPLOG%" >nul 2>&1
+if not errorlevel 1 goto :pipssl
+findstr /i /c:"ProxyError" /c:"Max retries" /c:"Could not fetch" /c:"ConnectTimeout" /c:"NewConnectionError" /c:"getaddrinfo" /c:"Temporary failure" /c:"No matching distribution" /c:"Network is unreachable" "%PIPLOG%" >nul 2>&1
+if not errorlevel 1 goto :pipnet
+echo  Full log: %PIPLOG%
+echo  Please send the lines above to whoever maintains ECU-ALM.
 goto :end
+:pipnet
+echo  pip could not reach the package server pypi.org.
+echo  On a company network a proxy is usually needed. Set it in this window, then run again:
+echo      set HTTPS_PROXY=http://proxy-address:port
+echo      run_windows.bat
+echo  Ask IT for the proxy address if you do not know it.
+goto :end
+:pipssl
+echo  The company network replaces the HTTPS certificate of pypi.org, so pip does not trust it.
+echo  Tell pip to trust the package servers, then run again:
+echo      "%PY%" -m pip config set global.trusted-host "pypi.org files.pythonhosted.org"
+echo      run_windows.bat
+goto :end
+
+:end
 
 rem ---- CAND holds a command; sets BASE when it runs Python 3.9+, OLDVER when it runs an older Python ----
 :check

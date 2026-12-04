@@ -5,7 +5,9 @@ SRS·고객 요구사항 문서(DOCX/PDF)를 넣으면 요구사항을 원자 �
 ## 설치
 
 ```bash
-pip install -e .          # Python 3.9+
+pip install -r requirements.txt   # Python 3.9+ — 실행기(run_windows.bat 등)가 하는 것과 같습니다
+python -m ecualm serve            # 이 폴더에서 실행
+# 개발용 편집 설치(pip install -e .)는 pip 21.3 이상이 필요합니다:  python -m pip install -U pip
 # 선택: LibreOffice — .doc/.rtf/.odt 입력과 EMF/WMF 그림 변환에 사용 (soffice 가 PATH 에 있어야 함)
 ```
 
@@ -20,7 +22,8 @@ Python 을 찾는 순서 (Windows): `ECUALM_PYTHON` 환경변수 → `py -3` 런
 - https://www.python.org/downloads/windows/ 에서 설치하면서 첫 화면의 **Add python.exe to PATH** 를 체크하거나, 명령 프롬프트에서 `winget install -e --id Python.Python.3.12`.
 - 회사 PC 처럼 다른 폴더에 설치돼 있으면 `setx ECUALM_PYTHON "C:\경로\python.exe"` 후 창을 닫고 다시 실행합니다 (Mac/Linux: `export ECUALM_PYTHON=/경로/python3`).
 - Python 을 지우거나 버전을 올려 `.venv` 가 동작하지 않으면 실행기가 알아서 다시 만듭니다.
-- 사내 프록시 때문에 패키지 설치가 실패하면 같은 창에서 `set HTTPS_PROXY=http://프록시:포트` 를 먼저 실행합니다.
+- 실행기는 프로그램을 이 폴더에서 바로 실행하고 `requirements.txt` 의 라이브러리만 `.venv` 에 설치합니다. 그래서 Python 3.9 초기 버전에 딸린 구버전 pip 에서도 설치됩니다 (예전의 `File "setup.py" not found ... cannot be installed in editable mode` 오류).
+- 설치가 실패하면 pip 의 실제 오류 마지막 줄을 보여 주고, 원인에 맞는 안내만 덧붙입니다: pypi.org 에 연결이 안 되면 프록시 설정(`set HTTPS_PROXY=http://프록시:포트`), 회사망이 인증서를 바꾸면 `pip config set global.trusted-host "pypi.org files.pythonhosted.org"`. 전체 기록은 `.venv\pip-install.log`.
 
 ## 작업 흐름 (ASPICE 단계 기반)
 

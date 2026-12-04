@@ -1225,6 +1225,20 @@ def test_evidence_safety_notify_layout():
             pass
 
 
+def test_launcher_requirements_match_pyproject():
+    """The launchers install requirements.txt; it must list exactly the dependencies in pyproject.toml."""
+    root = Path(__file__).resolve().parents[1]
+    txt = root.joinpath("pyproject.toml").read_text(encoding="utf-8")
+    deps = re.search(r"^dependencies\s*=\s*\[(.*?)\]", txt, re.M | re.S).group(1)
+    want = sorted(re.findall(r'"([^"]+)"', deps))
+    got = sorted(l.strip() for l in root.joinpath("requirements.txt").read_text(encoding="utf-8").splitlines()
+                 if l.strip() and not l.startswith("#"))
+    assert got == want, (got, want)
+    for f in ("run_windows.bat", "run_linux.sh", "run_mac.command"):
+        body = root.joinpath(f).read_text(encoding="utf-8")
+        assert "requirements.txt" in body and "install -e" not in body.replace('do "pip install -e"', ""), f
+
+
 if __name__ == "__main__":
     test_assistant_local_and_llm()
     test_revision_flow()
@@ -1249,4 +1263,5 @@ if __name__ == "__main__":
     test_units_gate_validation_state()
     test_reuse_bulk_release()
     test_evidence_safety_notify_layout()
+    test_launcher_requirements_match_pyproject()
     print("OK")

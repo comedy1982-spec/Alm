@@ -61,13 +61,24 @@ fi
 VPY="$VENV/bin/python"
 
 # ── 패키지 설치 ──────────────────────────────────────
-if ! "$VPY" -c "import ecualm" &>/dev/null || ! cmp -s "$DIR/pyproject.toml" "$VENV/pyproject.installed"; then
-    echo "   패키지 설치 중 (최초 1회 또는 업데이트 후)..."
-    "$VPY" -m pip install --disable-pip-version-check -e "$DIR" --quiet
-    cp "$DIR/pyproject.toml" "$VENV/pyproject.installed"
+# 프로그램은 이 폴더에서 바로 실행하고 라이브러리만 설치합니다 (구버전 pip 도 동작).
+if ! "$VPY" -c "import docx, pdfplumber, pymupdf, openpyxl, PIL" &>/dev/null || ! cmp -s "$DIR/requirements.txt" "$VENV/requirements.installed"; then
+    echo "   라이브러리 설치 중 (최초 1회 또는 업데이트 후)..."
+    "$VPY" -m pip install --disable-pip-version-check -q --retries 0 --timeout 10 --upgrade pip >/dev/null 2>&1 || true
+    if ! "$VPY" -m pip install --disable-pip-version-check -q --retries 2 --timeout 30 -r "$DIR/requirements.txt" >"$VENV/pip-install.log" 2>&1; then
+        echo "❌  라이브러리 설치 실패. pip 마지막 출력:"
+        tail -n 15 "$VENV/pip-install.log"
+        if grep -qiE "CERTIFICATE_VERIFY_FAILED|SSLError" "$VENV/pip-install.log"; then
+            echo "   회사망이 인증서를 바꾸고 있습니다:  $VPY -m pip config set global.trusted-host \"pypi.org files.pythonhosted.org\""
+        elif grep -qiE "ProxyError|Max retries|Could not fetch|ConnectTimeout|NewConnectionError|Temporary failure|No matching distribution" "$VENV/pip-install.log"; then
+            echo "   pypi.org 에 연결하지 못했습니다. 프록시가 필요하면:  export HTTPS_PROXY=http://프록시:포트"
+        fi
+        exit 1
+    fi
+    cp "$DIR/requirements.txt" "$VENV/requirements.installed"
     echo "✅  설치 완료"
 else
-    echo "✅  패키지 이미 설치됨"
+    echo "✅  라이브러리 이미 설치됨"
 fi
 
 # ── 브라우저 자동 열기 ───────────────────────────────
