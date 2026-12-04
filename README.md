@@ -5,9 +5,22 @@ SRS·고객 요구사항 문서(DOCX/PDF)를 넣으면 요구사항을 원자 �
 ## 설치
 
 ```bash
-pip install -e .          # Python 3.10+
+pip install -e .          # Python 3.9+
 # 선택: LibreOffice — .doc/.rtf/.odt 입력과 EMF/WMF 그림 변환에 사용 (soffice 가 PATH 에 있어야 함)
 ```
+
+### 실행기 (run_windows.bat · run_mac.command · run_linux.sh)
+
+클론한 폴더에서 실행기를 더블클릭(또는 `bash run_linux.sh`)하면 Python 을 찾아 `.venv` 를 만들고, 패키지를 설치한 뒤 http://localhost:8765 를 엽니다. 두 번째부터는 설치를 건너뛰고, `git pull` 로 `pyproject.toml` 이 바뀌었을 때만 다시 설치합니다.
+
+Python 을 찾는 순서 (Windows): `ECUALM_PYTHON` 환경변수 → `py -3` 런처 → PATH 의 `python` / `python3` → `%LOCALAPPDATA%\Programs\Python\Python3*`, `Program Files\Python3*`, `C:\Python3*`, Anaconda/Miniconda, Microsoft Store 판 Python.
+
+**"Python 3.9 or newer was not found" 가 나올 때**
+- Microsoft Store 를 여는 `python` 명령은 바로가기일 뿐 실제 Python 이 아닙니다.
+- https://www.python.org/downloads/windows/ 에서 설치하면서 첫 화면의 **Add python.exe to PATH** 를 체크하거나, 명령 프롬프트에서 `winget install -e --id Python.Python.3.12`.
+- 회사 PC 처럼 다른 폴더에 설치돼 있으면 `setx ECUALM_PYTHON "C:\경로\python.exe"` 후 창을 닫고 다시 실행합니다 (Mac/Linux: `export ECUALM_PYTHON=/경로/python3`).
+- Python 을 지우거나 버전을 올려 `.venv` 가 동작하지 않으면 실행기가 알아서 다시 만듭니다.
+- 사내 프록시 때문에 패키지 설치가 실패하면 같은 창에서 `set HTTPS_PROXY=http://프록시:포트` 를 먼저 실행합니다.
 
 ## 작업 흐름 (ASPICE 단계 기반)
 

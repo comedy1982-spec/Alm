@@ -15,22 +15,32 @@ echo "╚═══════════════════════�
 echo ""
 
 # ── Python 확인 ──────────────────────────────────────
+# 순서: ECUALM_PYTHON 환경변수 → PATH 의 python3.x / python3 / python → 흔한 설치 위치
+ok() { "$1" -c "import sys; sys.exit(0 if sys.version_info >= (3,9) else 3)" >/dev/null 2>&1; }
 PYTHON=""
-for candidate in python3.13 python3.12 python3.11 python3.10 python3.9 python3 python; do
-    if command -v "$candidate" &>/dev/null; then
-        if "$candidate" -c "import sys; exit(0 if sys.version_info >= (3,9) else 1)" 2>/dev/null; then
-            PYTHON="$candidate"
-            break
-        fi
+OLDVER=""
+for candidate in ${ECUALM_PYTHON:+"$ECUALM_PYTHON"} python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 python3 python "$HOME/.pyenv/shims/python3" /usr/local/bin/python3* /usr/bin/python3*; do
+    [ -n "$candidate" ] || continue
+    command -v "$candidate" >/dev/null 2>&1 || [ -x "$candidate" ] || continue
+    if ok "$candidate"; then
+        PYTHON="$candidate"
+        break
+    elif [ -z "$OLDVER" ]; then
+        OLDVER="$("$candidate" -c "import sys; print(sys.version.split()[0])" 2>/dev/null || true)"
     fi
 done
 
 if [ -z "$PYTHON" ]; then
-    echo "❌  Python 3.9+ 가 필요합니다."
+    if [ -n "$OLDVER" ]; then
+        echo "❌  Python $OLDVER 이 있지만 ECU-ALM 은 Python 3.9 이상이 필요합니다."
+    else
+        echo "❌  Python 3.9 이상을 찾지 못했습니다."
+    fi
     echo ""
-    echo "   Ubuntu/Debian:  sudo apt install python3.12"
-    echo "   Fedora:         sudo dnf install python3.12"
-    echo "   또는: https://www.python.org/downloads/"
+    echo "   설치 방법:"
+    echo "   Ubuntu/Debian:  sudo apt install python3 python3-venv"
+    echo "   Fedora:         sudo dnf install python3"
+    echo "   다른 위치에 설치돼 있으면:  export ECUALM_PYTHON=/경로/python3  후 다시 실행"
     echo ""
     exit 1
 fi
@@ -39,17 +49,22 @@ echo "✅  $($PYTHON --version) 확인됨"
 
 # ── venv 생성 / 재사용 ───────────────────────────────
 VENV="$DIR/.venv"
+if [ -d "$VENV" ] && ! "$VENV/bin/python" -c "import sys" >/dev/null 2>&1; then
+    echo "   .venv 가 더 이상 동작하지 않아 다시 만듭니다 (Python 이 옮겨졌거나 업데이트됨)"
+    rm -rf "$VENV"
+fi
 if [ ! -f "$VENV/bin/activate" ]; then
     echo "   가상환경 생성 중..."
     "$PYTHON" -m venv "$VENV"
 fi
 
-source "$VENV/bin/activate"
+VPY="$VENV/bin/python"
 
 # ── 패키지 설치 ──────────────────────────────────────
-if ! pip show ecualm &>/dev/null; then
-    echo "   패키지 설치 중 (최초 1회)..."
-    pip install -e "$DIR" --quiet
+if ! "$VPY" -c "import ecualm" &>/dev/null || ! cmp -s "$DIR/pyproject.toml" "$VENV/pyproject.installed"; then
+    echo "   패키지 설치 중 (최초 1회 또는 업데이트 후)..."
+    "$VPY" -m pip install --disable-pip-version-check -e "$DIR" --quiet
+    cp "$DIR/pyproject.toml" "$VENV/pyproject.installed"
     echo "✅  설치 완료"
 else
     echo "✅  패키지 이미 설치됨"
@@ -69,4 +84,4 @@ echo "🚀  서버 시작: http://localhost:8765"
 echo "   종료하려면 Ctrl+C 를 누르세요."
 echo ""
 
-python -m ecualm serve --host 127.0.0.1 --port 8765
+"$VPY" -m ecualm serve --host 127.0.0.1 --port 8765
