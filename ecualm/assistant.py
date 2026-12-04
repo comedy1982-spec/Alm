@@ -20,7 +20,12 @@ from .importer import bigrams
 from .llm import api_key, chat_call
 from .stages import stage_counts
 
-ACTION_TYPES = ("derive", "link", "create", "edit", "status", "open", "audit")
+ACTION_TYPES = ("derive", "link", "create", "edit", "status", "open", "audit", "impact", "nav")
+NAV = {"rtm": ("추적 매트릭스", ("추적 매트릭스", "추적매트릭스", "rtm", "traceability")), "rel": ("릴리스 현황", ("릴리스", "release")),
+       "ev": ("심사 증거 패키지", ("심사", "증거 패키지", "evidence")), "audit": ("감사 콘솔", ("감사 콘솔",)),
+       "tests": ("시험", ("테스트 세션", "시험 화면", "시험 세션")), "plan": ("일정·공수", ("일정", "간트", "schedule")),
+       "changes": ("변경 분석", ("변경 분석 목록", "변경 분석 화면")), "wb": ("링크 작업대", ("링크 작업대",)),
+       "history": ("이력·베이스라인", ("베이스라인", "이력 화면"))}
 ID_RE = re.compile(r"\b(?:[A-Z]{2,5}\d?(?:-TC)?-(?:[A-Z]{2,5}-)?\d{4}|[A-Z][A-Z0-9]{1,10}-[A-Z]{2,8}-\d{3})\b")
 
 SYSTEM = """당신은 자동차 ECU 개발 조직의 요구사항·추적성 전문가이자 ECU-ALM 도구의 어시스턴트입니다.
@@ -37,9 +42,17 @@ actions 형식 (필요할 때만, 최대 6개):
   {"type":"edit","id":"ID","text":"수정된 문장","label":"..."}                요구사항 문장 개선 제안
   {"type":"status","id":"ID","status":"review|approved|draft","label":"..."}
   {"type":"open","id":"ID","label":"..."}                                    아이템 열기
-  {"type":"audit","label":"감사 콘솔 열기"}"""
+  {"type":"audit","label":"감사 콘솔 열기"}
+  {"type":"impact","label":"..."}                                            가장 최근 개정으로 바뀐 요구사항의 영향 분석 보고서 만들기
+  {"type":"nav","kind":"rtm|rel|ev|audit|tests|plan|changes|wb|history","label":"..."}   화면 열기"""
 
-HELP = """**로컬 명령 모드** (AI 공급자가 연결되지 않았을 때)
+HELP = """**바로 실행되는 명령** (AI 연결 여부와 관계없이 동작)
+- `SYS1 전개해줘` — 다음 단계로 전개. 다음 단계가 여럿이면 고를 수 있게 버튼으로 보여 줍니다. `SYS2 → SWE1 전개` 처럼 대상을 적어도 됩니다
+- `변경된 요구사항의 영향 분석 만들어줘` — 가장 최근 개정의 변경 영향 분석 보고서를 만들고 엽니다
+- `SYS2-PWR-0003 영향 분석` — 그 항목이 바뀌면 다시 봐야 할 하위 항목과 재시험 TC
+- `추적 매트릭스 열어줘` · `릴리스 현황` · `심사 증거 패키지` · `일정` — 화면 열기
+
+**로컬 명령 모드** (AI 공급자가 연결되지 않았을 때)
 - `현황` · `요약` — 단계별 건수, 승인, Suspect, 시험 결과
 - `SYS2-MOT-0003` 처럼 **ID** — 아이템 설명과 상·하위 추적
 - `SYS2 → SWE1 전개` — 전개 버튼 제안
@@ -157,6 +170,9 @@ def chat(repo: Repo, cfg: dict, messages: list[dict], ctx: dict | None = None) -
         raise ValueError("마지막 메시지는 사용자 질문이어야 합니다")
     question = msgs[-1]["content"]
     st = status(cfg)
+    cmd = command(repo, cfg, question, ctx)          # a clear command is carried out the same way with or without an LLM
+    if cmd:
+        return cmd
     if st["mode"] == "llm" and not question.strip().startswith("/local"):
         context = build_context(repo, cfg, question, ctx)
         convo = msgs[:-1] + [{"role": "user", "content": f"[문맥]\n{context}\n\n[질문]\n{question}"}]
@@ -189,8 +205,15 @@ def _clean_actions(repo: Repo, cfg: dict, actions: list) -> list:
         if not isinstance(a, dict) or a.get("type") not in ACTION_TYPES:
             continue
         t = a["type"]
+        if t == "derive" and a.get("from") in stages and a.get("to") not in stages:
+            nx = next((s.get("next") or [] for s in cfg["stages"] if s["id"] == a["from"]), [])
+            if len(nx) == 1:
+                a["to"] = nx[0]
         if t == "derive" and not (a.get("from") in stages and a.get("to") in stages):
             continue
+        if t == "nav" and a.get("kind") not in NAV:
+            continue
+        a.pop("auto", None)                              # only what the user typed runs without a click
         if t in ("link",) and not (repo.get(str(a.get("src"))) and repo.get(str(a.get("dst"))) and a.get("role")):
             continue
         if t in ("edit", "status", "open") and not repo.get(str(a.get("id"))):
@@ -205,7 +228,94 @@ def _clean_actions(repo: Repo, cfg: dict, actions: list) -> list:
 def _label(a: dict) -> str:
     return {"derive": lambda: f"{a['from']} → {a['to']} 전개", "link": lambda: f"{a['src']} —{a['role']}→ {a['dst']}",
             "create": lambda: f"{a['item_type']} 생성", "edit": lambda: f"{a['id']} 문장 수정", "status": lambda: f"{a['id']} → {a['status']}",
-            "open": lambda: f"{a['id']} 열기", "audit": lambda: "감사 콘솔 열기"}[a["type"]]()
+            "open": lambda: f"{a['id']} 열기", "audit": lambda: "감사 콘솔 열기",
+            "impact": lambda: "변경 영향 분석 만들기", "nav": lambda: f"{NAV[a['kind']][0]} 열기"}[a["type"]]()
+
+
+# ------------------------------------------------------------------ commands the user typed
+_STAGE = r"(SYS\s*\.?\s*[1-5]|SWE\s*\.?\s*[1-6]|HWE\s*\.?\s*[1-4]|VAL\s*\.?\s*1)"
+
+
+def command(repo: Repo, cfg: dict, q: str, ctx: dict) -> dict | None:
+    """Recognise an instruction ("SYS1 전개해줘", "변경된 요구사항 영향 분석 만들어줘", "추적 매트릭스 열어줘").
+    Returns a reply whose actions carry auto=True: the page runs them at once through the normal,
+    role-checked API. Returns None for anything that is a question rather than a command."""
+    ql = q.lower().strip()
+    if not ql or ql.startswith("/local"):
+        return None
+    stages = {s["id"]: s for s in cfg["stages"]}
+    found = [re.sub(r"[\s.]", "", m).upper() for m in re.findall(_STAGE, q, re.I)]
+    found = [f for f in dict.fromkeys(found) if f in stages]
+    asks = any(w in q for w in ("어떻게", "방법", "뭐야", "무엇", "왜", "설명", "?", "？", "알려"))
+
+    # ---- derive
+    if ("전개" in q or "derive" in ql) and found and not asks:
+        src = found[0]
+        if len(found) >= 2:
+            targets = found[1:2]
+        else:
+            targets = list(stages[src].get("next") or [])
+        if not targets:
+            return _cmd(f"**{stages[src]['aspice']}** 는 전개할 다음 단계가 없습니다 (검증 단계).")
+        n = sum(1 for i in repo.items() if i["type"] in stages[src]["types"] and i["status"] != "deleted")
+        if not n:
+            return _cmd(f"**{stages[src]['aspice']} {stages[src]['name']}** 에 아직 항목이 없어 전개할 것이 없습니다.")
+        acts = [{"type": "derive", "from": src, "to": t, "label": f"{stages[src]['aspice']} → {stages[t]['aspice']} {stages[t]['name']} 전개"}
+                for t in targets]
+        if len(acts) == 1:
+            acts[0]["auto"] = True
+            return _cmd(f"**{stages[src]['aspice']} → {stages[targets[0]]['aspice']}** 전개를 실행합니다 ({n}건 대상, 이미 전개된 항목은 건너뜀).", acts)
+        return _cmd(f"**{stages[src]['aspice']} {stages[src]['name']}** 의 다음 단계가 {len(acts)}개입니다. 전개할 단계를 고르세요 "
+                    f"({n}건 대상, 이미 전개된 항목은 건너뜀).", acts)
+
+    # ---- impact analysis
+    if any(w in ql for w in ("impact", "영향 분석", "영향분석", "영향도", "변경 분석", "변경분석")) and not asks:
+        from . import changes
+        ids = [i for i in dict.fromkeys(ID_RE.findall(q)) if repo.get(i)]
+        if ids:                                           # one item: answer here, nothing is written
+            parts, acts = [], []
+            for iid in ids[:3]:
+                r = changes.item_impact(repo, cfg, iid)
+                by = ", ".join(f"{k} {v}" for k, v in r["by_stage"].items()) or "없음"
+                parts.append(f"**{iid} 가 바뀌면** (ASIL {r['asil'] or '미지정'})\n> {_short(r['text'], 200)}\n"
+                             f"- 다시 검토할 하위 항목 {len(r['review'])}건: {', '.join(r['review'][:10]) or '없음'}{' …' if len(r['review']) > 10 else ''}\n"
+                             f"- 재시험할 TC {len(r['retest'])}건: {', '.join(r['retest'][:10]) or '없음'}{' …' if len(r['retest']) > 10 else ''}\n"
+                             f"- 단계별: {by}")
+                acts.append({"type": "open", "id": iid, "label": f"{iid} 열기"})
+            return _cmd("\n\n".join(parts), acts)
+        revs = changes.revision_imports(repo)
+        if revs:
+            m = re.search(r"(?:rev|개정)\s*\.?\s*([A-Za-z0-9.\-]+)", q, re.I)       # "rev B 영향 분석"
+            named = [x for x in revs if m and str(x["rev"]).lower() == m.group(1).lower()]
+            last = named[-1] if named else revs[-1]
+            return _cmd(f"**{last['doc']} rev {last['rev']}** 로 바뀐 요구사항의 영향 분석을 만듭니다 (변경·삭제 {last['changed']}건).",
+                        [{"type": "impact", "import_id": last["import_id"], "auto": True,
+                          "label": f"{last['doc']} rev {last['rev']} 영향 분석 만들기"}])
+        # no customer revision yet: what was edited inside the tool and still needs a second look
+        items = {i["id"]: i for i in repo.items()}
+        by_up = defaultdict(list)
+        for l in repo.links():
+            if l["suspect"] and l["dst"] in items and l["src"] in items:
+                by_up[l["dst"]].append(l["src"])
+        if not by_up:
+            return _cmd("바뀐 요구사항이 없습니다. 문서의 새 개정을 가져오거나 요구사항을 수정하면, 그 변경의 영향 분석을 만들 수 있습니다.")
+        lines = [f"**도구 안에서 수정되어 하위 재검토가 필요한 항목 {len(by_up)}건** (고객 문서 개정은 아직 없음)"]
+        for up, subs in list(by_up.items())[:12]:
+            tcs = [x for x in subs if items[x]["type"].endswith("_TC")]
+            lines.append(f"- {up} — 재검토 {len(subs)}건 ({', '.join(subs[:5])}{' …' if len(subs) > 5 else ''})"
+                         + (f", 재시험 TC {len(tcs)}건" if tcs else ""))
+        return _cmd("\n".join(lines), [{"type": "open", "id": u, "label": f"{u} 열기"} for u in list(by_up)[:3]])
+
+    # ---- open a screen
+    if any(w in q for w in ("열어", "보여", "이동", "가줘", "띄워")) or ql in {n[0].lower() for n in NAV.values()}:
+        for kind, (name, words) in NAV.items():
+            if any(w.lower() in ql for w in words) or ql == name.lower():
+                return _cmd(f"**{name}** 화면을 엽니다.", [{"type": "nav", "kind": kind, "auto": True, "label": f"{name} 열기"}])
+    return None
+
+
+def _cmd(reply: str, actions: list | None = None) -> dict:
+    return {"mode": "command", "reply": reply, "actions": actions or []}
 
 
 # ------------------------------------------------------------------ local (offline) commands

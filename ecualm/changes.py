@@ -430,6 +430,76 @@ def enrich(cfg, rep: dict, use_ai: bool = True) -> dict:
     return rep
 
 
+def revision_imports(repo, doc: str = "") -> list[dict]:
+    """Imports that changed or removed something that was already there (a first import of a document is not a revision)."""
+    out = []
+    for i in repo.imports():
+        if doc and i["doc"] != doc:
+            continue
+        n = repo.con.execute("SELECT COUNT(*) FROM history WHERE import_id=? AND change IN ('modified','deleted','restored')",
+                             (i["import_id"],)).fetchone()[0]
+        if n:
+            out.append({**i, "changed": n})
+    return out
+
+
+def summary_from_history(repo, cfg, import_id: str) -> dict:
+    """The change list of an import that already happened, rebuilt from the item history -
+    the same shape import_document() returns, so a report can be made (again) at any time."""
+    from .importer import REQ_TYPES, _attr_sig
+    imp = next((i for i in repo.imports() if i["import_id"] == import_id), None)
+    if not imp:
+        raise KeyError(f"가져오기 {import_id} 없음")
+    items = {i["id"]: i for i in repo.items(include_deleted=True)}
+    summary = {"doc": imp["doc"], "rev": imp["rev"], "import_id": import_id, "new": [], "modified": [], "deleted": [],
+               "restored": [], "details": []}
+    rows = repo.con.execute("SELECT id, version, text, attrs, status, change FROM history WHERE import_id=? ORDER BY id, version",
+                            (import_id,)).fetchall()
+    last = {}
+    for r in rows:                                   # one entry per item: what this import finally did to it
+        last[r["id"]] = r
+    for iid, r in last.items():
+        it = items.get(iid)
+        if not it:
+            continue
+        ch = {"created": "new"}.get(r["change"], r["change"])
+        if ch not in ("new", "modified", "deleted", "restored"):
+            continue
+        summary[ch].append(iid)
+        if ch == "new" and it["type"] in ("HDG", "INFO"):
+            continue
+        prev = repo.con.execute("SELECT text, attrs, status FROM history WHERE id=? AND version<? ORDER BY version DESC LIMIT 1",
+                                (iid, r["version"])).fetchone()
+        a = json.loads(r["attrs"] or "{}")
+        pa = json.loads(prev["attrs"] or "{}") if prev else {}
+        deps = [l["src"] for l in repo.links(iid) if l["dst"] == iid]
+        d = {"id": iid, "change": ch, "type": it["type"], "section": it["section"], "ord": it["ord"],
+             "native_id": a.get("native_id") or pa.get("native_id", ""), "why": a.get("why", ""),
+             "caption": a.get("caption", ""), "dependents": [x for x in deps if (items.get(x) or {}).get("type") not in ("INFO",)],
+             "ref_reqs": [l["src"] for l in repo.links(iid) if l["dst"] == iid and l["role"] == "refers"
+                          and (items.get(l["src"]) or {}).get("type") in REQ_TYPES]}
+        if ch == "deleted":
+            d.update(prev_text=(prev["text"] if prev else r["text"]), attrs_before=_attr_sig(pa or a), prev_file=(pa or a).get("file", ""))
+        else:
+            d.update(text=r["text"], attrs_after=_attr_sig(a), file=a.get("file", ""))
+            if ch == "modified" and prev:
+                d.update(prev_text=prev["text"], attrs_before=_attr_sig(pa), prev_file=pa.get("file", ""),
+                         was_approved=prev["status"] == "approved",
+                         image_changed=it["type"] == "FIG" and pa.get("file") != a.get("file") and a.get("render") != "chart")
+        summary["details"].append(d)
+    summary["details"].sort(key=lambda d: d.get("ord", 0))
+    return summary
+
+
+def item_impact(repo, cfg, iid: str) -> dict:
+    """What has to be looked at again when this one item changes."""
+    it = repo.get(iid)
+    if not it:
+        raise KeyError(iid)
+    imp = _impact(repo, cfg, iid)
+    return {"id": iid, "type": it["type"], "text": it["text"], "asil": str(it["attrs"].get("asil") or ""), **imp}
+
+
 def save(repo, rep: dict, user: str) -> dict:
     init(repo)
     if not rep.get("import_id") or rep.get("dry_run"):

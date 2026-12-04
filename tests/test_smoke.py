@@ -185,7 +185,7 @@ def test_assistant_local_and_llm(monkeypatch=None):
         derive(repo, cfg, "SYS1", "SYS2")
         assert assistant.status(cfg)["mode"] == "local"
         r = assistant.chat(repo, cfg, [{"role": "user", "content": "SYS.2 → SWE.1 전개"}])
-        assert r["mode"] == "local" and r["actions"][0] == {"type": "derive", "from": "SYS2", "to": "SWE1", "label": "SYS2 → SWE1 전개"}
+        assert r["mode"] == "command" and (r["actions"][0]["type"], r["actions"][0]["from"], r["actions"][0]["to"], r["actions"][0]["auto"]) == ("derive", "SYS2", "SWE1", True)
         sys2 = repo.items(type_="SYS2")[0]
         r = assistant.chat(repo, cfg, [{"role": "user", "content": f"{sys2['id']} 설명"}])
         assert sys2["id"] in r["reply"] and r["actions"][0]["type"] == "open"
@@ -1377,6 +1377,58 @@ def test_server_replaces_old_instance_and_reports_stale_code():
         SV.SERVER["httpd"].shutdown(); t2.join(10)
 
 
+def test_command_window():
+    """Typed commands: derive to the next stage, impact analysis of the latest revision, item impact, open a screen."""
+    from ecualm import assistant as A, changes as CH
+    from ecualm.stages import derive
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td); write_default_config(root)
+        cfg, repo = load_config(root), Repo(root)
+        ask = lambda q: A.chat(repo, cfg, [{"role": "user", "content": q}], {})
+        o = ask("sys1을 전개해줘")
+        assert o["mode"] == "command" and not o["actions"] and "항목이 없어" in o["reply"]
+        s1 = import_document(repo, cfg, SAMPLES / "CRS_eLSD_ECU_rev1.0.docx", doc="CRS", rev="1.0", mode="crs")
+        o = ask("변경된 요구사항의 impact analysis를 만들어줘")                     # first import is not a revision
+        assert o["mode"] == "command" and not any(a["type"] == "impact" for a in o["actions"])
+        o = ask("sys1을 전개해줘")
+        assert o["mode"] == "command" and [(a["type"], a["from"], a["to"], a.get("auto")) for a in o["actions"]] == [("derive", "SYS1", "SYS2", True)]
+        assert ask("SYS.1 전개")["actions"][0]["to"] == "SYS2"
+        derive(repo, cfg, "SYS1", "SYS2")
+        o = ask("SYS2 전개해줘")                                                    # several next stages: offered, not run
+        assert len(o["actions"]) >= 3 and not any(a.get("auto") for a in o["actions"]) and {a["to"] for a in o["actions"]} >= {"SYS3", "SWE1"}
+        o = ask("SYS2 → SWE1 전개해줘")
+        assert [(a["to"], a.get("auto")) for a in o["actions"]] == [("SWE1", True)]
+        assert "다음 단계가 없습니다" in ask("SWE6 전개")["reply"]
+        assert ask("전개는 어떻게 해?")["mode"] != "command"                          # a question, not a command
+        s2 = import_document(repo, cfg, SAMPLES / "CRS_eLSD_ECU_rev1.1.docx", doc="CRS", rev="1.1", mode="crs")
+        o = ask("변경된 요구사항의 impact analysis를 만들어줘")
+        a = o["actions"][0]
+        assert a["type"] == "impact" and a["auto"] and a["import_id"] == s2["import_id"] and "rev 1.1" in o["reply"]
+        assert ask("rev 1.1 영향 분석 만들어줘")["actions"][0]["import_id"] == s2["import_id"]
+        # the report rebuilt from history matches what the import itself reported
+        assert [r["import_id"] for r in CH.revision_imports(repo)] == [s2["import_id"]]
+        sm = CH.summary_from_history(repo, cfg, s2["import_id"])
+        assert sorted(sm["modified"]) == sorted(s2["modified"]) and sorted(sm["deleted"]) == sorted(s2["deleted"]) and sorted(sm["new"]) == sorted(s2["new"])
+        live = {d["id"]: d for d in s2["details"]}
+        for d in sm["details"]:
+            assert d["change"] == live[d["id"]]["change"] and d.get("text", "") == live[d["id"]].get("text", "") \
+                and d.get("prev_text", "") == live[d["id"]].get("prev_text", ""), d["id"]
+        rep, ref = CH.analyze_local(repo, cfg, sm), CH.analyze_local(repo, cfg, s2)
+        assert rep["counts"]["severity"] == ref["counts"]["severity"] and rep["counts"]["review"] == ref["counts"]["review"] > 0
+        CH.save(repo, rep, "kim"); assert CH.report(repo, s2["import_id"])["rev"] == "1.1"
+        # one item: answered in place
+        mod = next(r for r in rep["rows"] if r["change"] == "modified" and r["impact"]["review"])
+        o = ask(f"{mod['id']} 영향 분석")
+        assert o["mode"] == "command" and "다시 검토할 하위 항목" in o["reply"] and o["actions"][0] == {"type": "open", "id": mod["id"], "label": f"{mod['id']} 열기"}
+        o = ask("추적 매트릭스 열어줘")
+        assert o["actions"] == [{"type": "nav", "kind": "rtm", "auto": True, "label": "추적 매트릭스 열기"}]
+        # what an LLM proposes never runs by itself, and a derive without target gets the single next stage
+        cl = A._clean_actions(repo, cfg, [{"type": "derive", "from": "SYS1", "auto": True}, {"type": "impact", "auto": True},
+                                          {"type": "nav", "kind": "nope"}, {"type": "nav", "kind": "rel"}])
+        assert [(a["type"], a.get("to"), a.get("kind")) for a in cl] == [("derive", "SYS2", None), ("impact", None, None), ("nav", None, "rel")]
+        assert not any("auto" in a for a in cl) and all(a["label"] for a in cl)
+
+
 if __name__ == "__main__":
     test_assistant_local_and_llm()
     test_revision_flow()
@@ -1405,4 +1457,5 @@ if __name__ == "__main__":
     test_windows_ca_bundle_for_pip()
     test_source_compare_figures_reasons_order()
     test_server_replaces_old_instance_and_reports_stale_code()
+    test_command_window()
     print("OK")

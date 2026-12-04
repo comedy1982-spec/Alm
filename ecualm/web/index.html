@@ -664,7 +664,7 @@ table.hm td.over{background:var(--err-soft)!important;color:var(--err);font-weig
     <button class="btn" id="btnSup" title="SUP.1 품질 보증 · SUP.8 형상·릴리스 · SUP.9 문제 · SUP.10 변경 요청">지원(SUP)</button>
     <button class="btn" id="btnTests" title="테스트 세션 · 결과 · 증빙 · 시험 대시보드">시험</button>
     <button class="btn" id="btnPlan" title="ASPICE MAN.3 일정·공수 (WBS · 간트 · 공수 부하 · EVM)">일정·공수</button>
-    <button class="btn" id="btnAi" title="AI 어시스턴트 (질문·요약·전개·링크 제안)" aria-expanded="false">AI</button>
+    <button class="btn" id="btnAi" title="AI 명령 창 — 말로 시키기: 전개, 영향 분석, 화면 열기, 질문 (Ctrl+K)" aria-expanded="false">AI 명령</button>
     <button class="btn" id="btnRel" title="릴리스별 배정 · 승인 · 검증 현황">릴리스</button>
     <button class="btn" id="btnRtm" title="요구사항 추적 매트릭스 (RTM) — 고객 요구사항부터 시험까지 한 표로, 단계 간 교차표">추적 매트릭스</button>
     <button class="btn" id="btnWb" title="두 단계를 나란히 놓고 드래그로 추적 링크 연결">링크 작업대</button>
@@ -680,12 +680,12 @@ table.hm td.over{background:var(--err-soft)!important;color:var(--err);font-weig
 <main id="main"><aside class="left" id="left"></aside><section class="content" id="content"></section></main>
 <div class="drawer" id="drawer"></div>
 <aside class="ai" id="ai" hidden aria-label="AI 어시스턴트">
-  <div class="ah"><b>AI 어시스턴트</b><span class="chip" id="aiMode">…</span><span class="spacer"></span>
+  <div class="ah"><b>AI 명령 창</b><span class="chip" id="aiMode">…</span><span class="spacer"></span>
     <button class="btn sm" id="aiPop" title="새 창으로 열기">새 창 ↗</button><button class="btn sm" id="aiSet" title="AI 설정" aria-label="AI 설정">⚙</button><button class="btn sm" id="aiClear" title="대화 지우기">지우기</button><button class="btn sm" id="aiClose" aria-label="닫기">✕</button></div>
   <div class="actx"><label><input type="checkbox" id="aiCtxOn" checked> 화면 문맥 포함</label><span id="aiCtx"></span></div>
   <div class="msgs" id="aiMsgs" aria-live="polite"></div>
   <div class="sugg" id="aiSugg"></div>
-  <form id="aiForm"><textarea id="aiIn" placeholder="질문 또는 명령 — Enter 전송 · Shift+Enter 줄바꿈" aria-label="메시지"></textarea><button class="btn primary" id="aiSend">전송</button></form>
+  <form id="aiForm"><textarea id="aiIn" placeholder="예: SYS1 전개해줘 · 변경된 요구사항의 영향 분석 만들어줘 — Enter 전송" aria-label="메시지"></textarea><button class="btn primary" id="aiSend">전송</button></form>
 </aside>
 <div class="toast" id="toast"></div>
 
@@ -1629,8 +1629,9 @@ function renderAiMode(){
   el.title=s.mode==='llm'?`${s.provider} ${s.base_url||''}`:'AI 공급자 미연결 — ⚙ 에서 설정';
   el.className='chip '+(s.mode==='llm'?'approved':'');
   const llm=s.mode==='llm';
-  const q=llm?['현황을 요약하고 다음에 할 일을 알려줘','선택한 요구사항을 원자적·검증 가능한 문장으로 고쳐줘','선택한 아이템의 상위·하위 추적이 충분한지 검토해줘','ASIL D 요구사항 중 검증 기준이 약한 것을 찾아줘','감사 결과를 요약해줘']
-             :['현황','감사','Suspect','FAIL','고아','모호','도움말'];
+  const cmds=['SYS1 전개해줘','변경된 요구사항의 영향 분석 만들어줘','추적 매트릭스 열어줘'];
+  const q=cmds.concat(llm?['현황을 요약하고 다음에 할 일을 알려줘','선택한 요구사항을 원자적·검증 가능한 문장으로 고쳐줘','감사 결과를 요약해줘']
+             :['현황','감사','Suspect','FAIL','도움말']);
   $('#aiSugg').innerHTML=q.map(t=>`<button type="button">${esc(t)}</button>`).join('');
   $('#aiSugg').querySelectorAll('button').forEach(b=>b.onclick=()=>aiSend(b.textContent));
 }
@@ -1652,31 +1653,41 @@ function actPreview(a){
   if(a.type==='edit'){const cur=S?.byId?.[a.id];return cur?`<div class="pv">${wordDiff(cur.text,a.text)}</div>`:`<div class="pv">→ ${esc(a.text)}</div>`;}
   if(a.type==='create') return `<div class="pv">${esc(a.item_type)}${a.domain?' · '+esc(a.domain):''}: ${esc(a.text)}</div>`;
   if(a.type==='derive') return `<div class="pv">${esc(RULES[`${a.from}>${a.to}`]||'')}</div>`;
+  if(a.type==='impact') return '<div class="pv">변경·삭제·신규 항목별 영향도, 재검토할 하위 항목, 재시험 TC 를 정리해 저장합니다</div>';
   return '';
 }
 function renderAiMsgs(){
   const box=$('#aiMsgs');
-  if(!AI.hist.length){box.innerHTML=`<div class="msg bot">${mdLite('무엇을 도와드릴까요? 현재 화면과 선택한 아이템을 문맥으로 함께 봅니다.\n- 요약·검색·설명: **현황**, **REQ-ADAS-001 설명**, 키워드\n- 실행 제안: **SYS2 → HWE1 전개**, 링크·문장 수정 제안 (버튼을 눌러야 실행됩니다)')}</div>`;return;}
+  if(!AI.hist.length){box.innerHTML=`<div class="msg bot">${mdLite('말로 시키면 바로 실행합니다. 현재 화면과 선택한 아이템을 문맥으로 함께 봅니다.\n- **SYS1 전개해줘** — 다음 단계로 전개\n- **변경된 요구사항의 영향 분석 만들어줘** — 최근 개정의 영향 분석 보고서\n- **SYS2-PWR-0003 영향 분석** · **추적 매트릭스 열어줘** · **현황** · **감사**\n- 그 밖의 질문은 AI 가 답하고, AI 가 제안한 변경은 버튼을 눌러야 실행됩니다. `도움말` 로 전체 명령을 볼 수 있습니다.')}</div>`;return;}
   box.innerHTML=AI.hist.map((m,mi)=>m.role==='user'?`<div class="msg user">${esc(m.content)}</div>`:
-    `<div class="msg bot"><div class="mode">${m.mode==='llm'?'AI':m.mode==='error'?'오류':'로컬 명령'}</div>${mdLite(m.content)}${(m.actions||[]).length?`<div class="acts">${m.actions.map((a,ai)=>`<div class="act"><button class="btn sm ${a.done?'':'primary'}" data-act="${mi}|${ai}" ${a.done||STATIC?'disabled':''}>${a.done?'✓ ':''}${esc(a.label)}</button>${a.done?'':actPreview(a)}</div>`).join('')}</div>`:''}</div>`).join('')+(AI.busy?'<div class="typing">답변 작성 중…</div>':'');
+    `<div class="msg bot"><div class="mode">${m.mode==='llm'?'AI':m.mode==='error'?'오류':m.mode==='command'?'명령':m.mode==='result'?'실행 결과':'로컬 명령'}</div>${mdLite(m.content)}${(m.actions||[]).length?`<div class="acts">${m.actions.map((a,ai)=>`<div class="act"><button class="btn sm ${a.done?'':'primary'}" data-act="${mi}|${ai}" ${a.done||STATIC?'disabled':''}>${a.done?'✓ ':''}${esc(a.label)}</button>${a.done?'':actPreview(a)}</div>`).join('')}</div>`:''}</div>`).join('')+(AI.busy?'<div class="typing">답변 작성 중…</div>':'');
   box.querySelectorAll('[data-open]').forEach(e=>{e.onclick=()=>openInMain(e.dataset.open);e.onkeydown=ev=>{if(ev.key==='Enter')openInMain(e.dataset.open);};});
   box.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{const [mi,ai]=b.dataset.act.split('|').map(Number);runAction(AI.hist[mi].actions[ai],b);});
   box.scrollTop=box.scrollHeight;
 }
 function openInMain(id){if(isChatWin()){try{BC&&BC.postMessage({type:'open',id});}catch(e){} toast(`메인 창에서 ${id} 를 열었습니다`);} else openItem(id);}
-async function runAction(a,btn){
+function aiNav(v){ if(isChatWin()){ try{BC.postMessage({type:'nav',view:v});}catch(e){} } else { view=v; render(); } }
+async function runAction(a,btn,auto){
   if(STATIC){toast('읽기 전용 스냅샷입니다');return;}
-  btn.disabled=true; let msg='';
+  if(btn) btn.disabled=true; let msg='', follow=[];
   try{
-    if(a.type==='open'){openInMain(a.id);btn.disabled=false;return;}
-    if(a.type==='audit'){if(isChatWin()){try{BC.postMessage({type:'nav',kind:'audit'});}catch(e){}}else{view={kind:'audit'};render();}btn.disabled=false;return;}
-    if(a.type==='derive'){const r=await api('/api/derive',{from:a.from,to:a.to});msg=`${r.from} → ${r.to}: 신규 ${r.created.length}건 · 링크 ${r.links}건 · 건너뜀 ${r.skipped.length}건`;}
-    else if(a.type==='link'){await api('/api/link',{src:a.src,role:a.role,dst:a.dst});msg=`${a.src} —${a.role}→ ${a.dst}`;}
+    if(a.type==='open'){openInMain(a.id);if(btn)btn.disabled=false;return;}
+    if(a.type==='audit'){aiNav({kind:'audit'});if(btn)btn.disabled=false;return;}
+    if(a.type==='nav'){aiNav(a.cid?{kind:a.kind,cid:a.cid}:{kind:a.kind});if(btn)btn.disabled=false;if(auto){a.done=true;aiSave();renderAiMsgs();}return;}
+    if(a.type==='derive'){const r=await api('/api/derive',{from:a.from,to:a.to});msg=`**${r.from} → ${r.to} 전개 완료** — 신규 ${r.created.length}건 · 추적 링크 ${r.links}건 · 건너뜀 ${r.skipped.length}건${r.created.length?`\n- 만들어진 항목: ${r.created.slice(0,8).join(', ')}${r.created.length>8?' …':''}`:'\n- 새로 만들 항목이 없습니다 (이미 전개됨).'}`;
+      follow=[{type:'nav_stage',sid:r.to,label:`${r.to} 열기`}];}
+    else if(a.type==='impact'){AI.busy=true;renderAiMsgs();const r=await api('/api/changes/impact',{import_id:a.import_id||'',ai:true});AI.busy=false;
+      const c=r.counts,sv=c.severity||{},top=r.rows.filter(x=>x.severity==='high').slice(0,6);
+      msg=`**${r.doc} rev ${r.rev} 변경 영향 분석**${r.mode==='llm'?' (AI 설명 포함)':' (규칙 기반)'}\n${r.summary.map(x=>'- '+x).join('\n')}\n\n영향 높음 ${sv.high||0} · 보통 ${sv.medium||0} · 낮음 ${sv.low||0} — 재검토 ${c.review}건 · 재시험 TC ${c.retest}건${top.length?'\n\n**영향이 큰 변경**\n'+top.map(x=>`- ${x.id} — ${x.ai||x.detail||x.explain}`).join('\n'):''}${r.questions?.length?'\n\n**고객 확인 질의**\n'+r.questions.slice(0,5).map(x=>'- '+x).join('\n'):''}${r.ai_status?`\n\n${r.ai_status}`:''}`;
+      follow=[{type:'nav',kind:'changes',cid:r.import_id,label:'영향 분석 보고서 열기'}]; aiNav({kind:'changes',cid:r.import_id});}
+    else if(a.type==='link'){await api('/api/link',{src:a.src,role:a.role,dst:a.dst});msg=`${a.src} —${a.role}→ ${a.dst} 연결`;}
     else if(a.type==='create'){const it=await api('/api/item',{type:a.item_type,text:a.text,domain:a.domain||null});a.created=it.id;msg=`${it.id} 생성`;}
     else if(a.type==='edit'){await api('/api/item/'+encodeURIComponent(a.id),{text:a.text});msg=`${a.id} 수정 (v+1, 하위 Suspect)`;}
     else if(a.type==='status'){await api('/api/item/'+encodeURIComponent(a.id),{status:a.status});msg=`${a.id} → ${a.status}`;}
-    a.done=true; aiSave(); await load(); notifyOthers(); renderAiMsgs(); toast(msg);
-  }catch(e){toast('실행 실패: '+e.message);btn.disabled=false;}
+    a.done=true;
+    if(auto||a.type==='impact'||a.type==='derive') AI.hist.push({role:'assistant',content:msg,actions:follow.filter(f=>f.type==='nav'),mode:'result'});
+    aiSave(); if(a.type!=='impact') await load(); notifyOthers(); renderAiMsgs(); if(!auto) toast(msg.split('\n')[0].replace(/\*\*/g,''));
+  }catch(e){ AI.busy=false; if(auto||a.type==='impact'){AI.hist.push({role:'assistant',content:'⚠ 실행 실패: '+e.message,actions:[],mode:'error'});aiSave();renderAiMsgs();} else toast('실행 실패: '+e.message); if(btn)btn.disabled=false; }
 }
 async function aiSend(text){
   text=String(text||'').trim(); if(!text||AI.busy) return;
@@ -1684,7 +1695,10 @@ async function aiSend(text){
   AI.hist.push({role:'user',content:text}); AI.busy=true; renderAiMsgs(); $('#aiIn').value='';
   try{
     const r=await api('/api/chat',{messages:AI.hist.map(m=>({role:m.role,content:m.content})),context:$('#aiCtxOn').checked?currentCtx():{}});
-    AI.hist.push({role:'assistant',content:r.reply,actions:r.actions||[],mode:r.mode});
+    const m={role:'assistant',content:r.reply,actions:r.actions||[],mode:r.mode}; AI.hist.push(m);
+    AI.busy=false; aiSave(); renderAiMsgs();
+    for(const a of m.actions.filter(x=>x.auto)) await runAction(a,null,true);      // what the user typed as a command runs at once
+    return;
   }catch(e){AI.hist.push({role:'assistant',content:'⚠ '+e.message,actions:[],mode:'error'});}
   AI.busy=false; aiSave(); renderAiMsgs();
 }
@@ -1695,6 +1709,7 @@ function aiToggle(open){
   if(AI.open){aiLoad();renderAiMsgs();renderAiCtx();aiRefreshStatus();setTimeout(()=>$('#aiIn').focus(),0);}
 }
 $('#btnAi').onclick=()=>aiToggle();
+document.addEventListener('keydown',e=>{ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!STATIC){ e.preventDefault(); if(isChatWin()) $('#aiIn').focus(); else aiToggle(true); } });
 $('#aiClose').onclick=()=>{if(isChatWin()) window.close(); else aiToggle(false);};
 $('#aiClear').onclick=()=>{AI.hist=[];aiSave();renderAiMsgs();};
 $('#aiPop').onclick=()=>{window.open(location.pathname+'#chat','ecualm-chat','width=480,height=880');aiToggle(false);setTimeout(broadcastCtx,800);toast('AI 대화창을 새 창으로 띄웠습니다. 이 창의 화면·선택이 문맥으로 전달됩니다.');};
@@ -1772,7 +1787,7 @@ if(BC) BC.onmessage=async(ev)=>{ const d=ev.data||{};
   else if(d.type==='chat-sync'){ aiLoad(); if(AI.open) renderAiMsgs(); }
   else if(d.type==='ai-status'){ aiRefreshStatus(); }
   else if(d.type==='open'&&!isChatWin()){ openItem(d.id); }
-  else if(d.type==='nav'&&!isChatWin()&&d.kind==='audit'){ view={kind:'audit'}; render(); }
+  else if(d.type==='nav'&&!isChatWin()){ view=d.view||{kind:d.kind||'audit'}; render(); }
   else if(d.type==='ctx-req'&&!isChatWin()){ broadcastCtx(); } };
 function notifyOthers(){ try{BC&&BC.postMessage({type:'reload'});}catch(e){} }
 function rolesBetween(srcType,dstType){ return [...new Set(S.link_rules.filter(r=>(r.src===srcType||r.src==='*')&&(r.dst.includes(dstType)||r.dst.includes('*'))).map(r=>r.role))]; }

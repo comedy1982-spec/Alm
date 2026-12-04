@@ -635,6 +635,18 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                         with LOCK:
                             changes.save(repo, rep, user)
                     return self._send(200, rep)
+                if path == "/api/changes/impact":      # impact analysis of a revision that is already imported
+                    b = self._json_body()
+                    with LOCK:
+                        revs = changes.revision_imports(repo, b.get("doc", ""))
+                        iid = b.get("import_id") or (revs[-1]["import_id"] if revs else "")
+                        if not iid:
+                            raise ValueError("개정으로 바뀐 요구사항이 없습니다 — 문서의 새 개정을 가져온 뒤에 분석할 수 있습니다")
+                        rep = changes.analyze_local(repo, cfg, changes.summary_from_history(repo, cfg, iid))
+                    rep = changes.enrich(cfg, rep, bool(b.get("ai", True)))
+                    with LOCK:
+                        changes.save(repo, rep, user)
+                    return self._send(200, rep)
                 if path == "/api/changes/cr":
                     b = self._json_body()
                     with LOCK:
