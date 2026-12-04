@@ -143,22 +143,33 @@ def page_png(repo, iid: str, n: int, dpi: int = 110) -> bytes:
 
 
 # ---------------------------------------------------------------- items as they were in a revision
-def items_at(repo, iid: str) -> list[dict]:
+def items_at(repo, iid: str, cfg: dict | None = None) -> list[dict]:
+    """The document's items as they were right after import `iid` (text, image and status at that time)."""
     imp = _import(repo, iid)
-    t = imp["at"] + 1
+    t = imp["at"] + 1e-6         # the import is recorded after all of its history rows; a later import must not leak in
     out = []
+    an = None
+    if cfg:
+        from .classify import Analyzer
+        an = Analyzer(cfg)
     for it in repo.items(doc=imp["doc"], include_deleted=True):
         if it["source_loc"] == "manual" or it["source_loc"].startswith("derived:"):
             continue
-        h = repo.con.execute("SELECT version, text, status, import_id FROM history WHERE id=? AND at<=? ORDER BY version DESC LIMIT 1",
+        h = repo.con.execute("SELECT version, text, attrs, status, import_id FROM history WHERE id=? AND at<=? ORDER BY version DESC LIMIT 1",
                              (it["id"], t)).fetchone()
         if not h or h["status"] == "deleted":
             continue
         changed = repo.con.execute("SELECT change FROM history WHERE id=? AND import_id=? ORDER BY version DESC LIMIT 1",
                                    (it["id"], iid)).fetchone()
-        out.append({"id": it["id"], "type": it["type"], "native_id": it["attrs"].get("native_id", ""), "text": h["text"],
-                    "version": h["version"], "status": h["status"], "loc": it["source_loc"], "ord": it["ord"],
-                    "section": it["section"], "change": changed["change"] if changed else ""})
+        ha = json.loads(h["attrs"] or "{}")
+        row = {"id": it["id"], "type": it["type"], "native_id": it["attrs"].get("native_id", ""), "text": h["text"],
+               "version": h["version"], "status": h["status"], "loc": it["source_loc"], "ord": it["ord"],
+               "section": it["section"], "change": changed["change"] if changed else "",
+               "why": ha.get("why") or (an.explain({**it, "text": h["text"]}) + " (다시 계산)" if an else "")}
+        if it["type"] in ("FIG", "TBL"):
+            row.update(caption=ha.get("caption", ""), file=ha.get("file", ""), sha=ha.get("sha", ""),
+                       render=ha.get("render", ""))
+        out.append(row)
     out.sort(key=lambda x: x["ord"])
     return out
 
@@ -203,20 +214,83 @@ def _hint(loc: str) -> list[int]:
     return list(range(a, b + 1))
 
 
-def locate(repo, iid: str, force: bool = False) -> dict:
+CACHE = "locs3"          # bump when what locate() returns changes, so old caches are rebuilt
+
+
+def _figure_regions(page) -> list[list[float]]:
+    """Where pictures sit on a page: placed images and clusters of vector drawing that are not tables."""
+    W, H = page.rect.width, page.rect.height
+    regs = []
+    try:
+        for im in page.get_image_info():
+            x0, y0, x1, y1 = im["bbox"]
+            if x1 - x0 > 24 and y1 - y0 > 24:
+                regs.append([x0, y0, x1, y1])
+    except Exception:
+        pass
+    try:
+        tabs = [list(t.bbox) for t in page.find_tables().tables]
+    except Exception:
+        tabs = []
+    try:
+        for r in page.cluster_drawings():
+            x0, y0, x1, y1 = r
+            if x1 - x0 < 60 or y1 - y0 < 40 or (x1 - x0) * (y1 - y0) > 0.8 * W * H:
+                continue
+            if any(_overlap([x0, y0, x1, y1], t) > 0.5 for t in tabs):
+                continue
+            regs.append([x0, y0, x1, y1])
+    except Exception:
+        pass
+    out = []                                              # one region per picture: drop ones inside another
+    for r in sorted(regs, key=lambda r: -(r[2] - r[0]) * (r[3] - r[1])):
+        if not any(_overlap(r, o) > 0.7 for o in out):
+            out.append(r)
+    return sorted(out, key=lambda r: (round(r[1]), r[0]))
+
+
+def _overlap(a, b) -> float:
+    """Share of the smaller box that the two boxes have in common."""
+    w = min(a[2], b[2]) - max(a[0], b[0]); h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])) or 1
+    return w * h / small
+
+
+def _order(items: list[dict], locs: dict) -> list[str]:
+    """Item ids in the order they appear in the original: by page and height where an item was found,
+    and right after the item before it (in import order) where it was not."""
+    keyed, last = [], (-1, -1.0, 0)
+    for it in sorted(items, key=lambda x: x["ord"]):
+        L = locs.get(it["id"])
+        if L:
+            r = L[0]["rects"][0]
+            k = (L[0]["page"], r[1], r[0])
+            last = k
+        else:
+            k = (last[0], last[1], last[2] + 0.001)
+            last = k
+        keyed.append((k, it["ord"], it["id"]))
+    return [i for _, _, i in sorted(keyed)]
+
+
+def locate(repo, iid: str, force: bool = False, cfg: dict | None = None) -> dict:
     init(repo)
     if not force:
-        r = repo.con.execute("SELECT data FROM source_cache WHERE import_id=? AND kind='locs'", (iid,)).fetchone()
+        r = repo.con.execute("SELECT data FROM source_cache WHERE import_id=? AND kind=?", (iid, CACHE)).fetchone()
         if r:
             return json.loads(r["data"])
-    items = items_at(repo, iid)
+    items = items_at(repo, iid, cfg)
     pdf = _pdf(repo, iid)
-    out = {"items": items, "locs": {}, "missing": []}
+    out = {"items": items, "locs": {}, "missing": [], "order": [i["id"] for i in items]}
     if not pdf:
         return out
     import pymupdf as fitz
     with fitz.open(pdf) as doc:
         pages = [_page_chars(p) for p in doc]
+        regions = [_figure_regions(p) for p in doc]
+    used = set()
     # concatenated stream so a requirement may run over a page break
     stream, owner, offs = "", [], []
     for pi, (s, bx) in enumerate(pages):
@@ -232,7 +306,9 @@ def locate(repo, iid: str, force: bool = False) -> dict:
         else:
             t = _norm(it["text"])
             head, tail = t[:min(24, len(t))], t[-min(14, len(t)):]
-        if len(t) < 4 or it["type"] in ("FIG",):
+        if it["type"] == "FIG":
+            continue                                           # placed below, once the text around them is known
+        if len(t) < 4:
             continue
         hint = _hint(it["loc"])
         starts = []
@@ -269,20 +345,72 @@ def locate(repo, iid: str, force: bool = False) -> dict:
                     spans.setdefault(pi, []).append(b)
         out["locs"][it["id"]] = [{"page": pi, "rects": _merge(bx)} for pi, bx in sorted(spans.items())]
         cursor = k
+    _place_figures(items, out, regions, stream, owner, offs, used)
+    out["order"] = _order(items, out["locs"])
     repo.con.execute("INSERT INTO source_cache VALUES(?,?,?,?) ON CONFLICT(import_id, kind) DO UPDATE SET data=excluded.data, at=excluded.at",
-                     (iid, "locs", json.dumps(out, ensure_ascii=False), time.time()))
+                     (iid, CACHE, json.dumps(out, ensure_ascii=False), time.time()))
     repo.con.commit()
     return out
 
 
+def _place_figures(items, out, regions, stream, owner, offs, used) -> None:
+    """A figure is the picture region nearest to its caption on the same page; a figure without a caption
+    takes the first free picture region after the item before it."""
+    after = (0, 0.0)                                      # where the previous item ends: (page, y)
+    for it in sorted(items, key=lambda x: x["ord"]):
+        L = out["locs"].get(it["id"])
+        if L:
+            after = (L[-1]["page"], max(r[3] for r in L[-1]["rects"]))
+        if it["type"] != "FIG":
+            continue
+        cap = _norm(it.get("caption") or "")
+        cap_page, cap_box = None, None
+        if len(cap) >= 3:
+            k = stream.find(cap[:20])
+            if k >= 0:
+                pi = owner[k][0]
+                bx = [b for p, b in owner[k:k + min(len(cap), 40)] if p == pi]
+                cap_page, cap_box = pi, [min(b[0] for b in bx), min(b[1] for b in bx), max(b[2] for b in bx), max(b[3] for b in bx)]
+        best = None
+        if cap_page is not None:
+            for pg in (cap_page, cap_page - 1, cap_page + 1):
+                if not 0 <= pg < len(regions):
+                    continue
+                for n, r in enumerate(regions[pg]):
+                    if (pg, n) in used:
+                        continue
+                    if pg == cap_page:
+                        gap = min(abs(cap_box[1] - r[3]), abs(r[1] - cap_box[3]))
+                    else:
+                        gap = 400 + (r[1] if pg > cap_page else 800 - r[3])
+                    if best is None or gap < best[0]:
+                        best = (gap, pg, n, r)
+        else:
+            for pg in range(after[0], len(regions)):
+                for n, r in enumerate(regions[pg]):
+                    if (pg, n) not in used and (pg > after[0] or r[1] >= after[1] - 4):
+                        best = (0, pg, n, r); break
+                if best:
+                    break
+        if not best:
+            out["missing"].append(it["id"]); continue
+        _, pg, n, r = best
+        used.add((pg, n))
+        rects = [[round(v, 1) for v in r]]
+        if cap_box and cap_page == pg:
+            rects.append([round(v, 1) for v in cap_box])
+        out["locs"][it["id"]] = [{"page": pg, "rects": rects}]
+        after = (pg, max(r[3], cap_box[3] if cap_box and cap_page == pg else 0))
+
+
 # ---------------------------------------------------------------- structural HTML when no PDF can be made
-def html(repo, iid: str) -> dict:
+def html(repo, iid: str, cfg: dict | None = None) -> dict:
     from .importer import parse_any
     src = source_file(repo, iid)
     if not src:
         raise KeyError("원문 없음")
     blocks = parse_any(src)
-    items = items_at(repo, iid)
+    items = items_at(repo, iid, cfg)
     by_loc = {}
     for it in items:
         base = it["loc"].split(" row")[0]

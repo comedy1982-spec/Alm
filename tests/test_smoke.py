@@ -1270,6 +1270,68 @@ def test_windows_ca_bundle_for_pip():
         assert r.returncode == (0 if hasattr(ssl, "enum_certificates") else 2), r.stdout
 
 
+def test_source_compare_figures_reasons_order():
+    """Revision compare: pictures are compared and placed, every item says why it got its kind, lists follow the original."""
+    from ecualm import sources as SR, changes as CH
+    from docx import Document
+    from PIL import Image, ImageDraw
+    import io
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td); write_default_config(root)
+        cfg, repo = load_config(root), Repo(root)
+        # rev C = rev B with figure 2 redrawn
+        d = Document(SAMPLES / "SRS_BLDC_revB.docx")
+        part = d.part.related_parts[d.inline_shapes[1]._inline.graphic.graphicData.pic.blipFill.blip.embed]
+        im = Image.open(io.BytesIO(part.blob)).convert("RGB"); ImageDraw.Draw(im).rectangle([10, 10, 60, 40], outline=(200, 0, 0), width=4)
+        b = io.BytesIO(); im.save(b, "PNG"); part._blob = b.getvalue(); d.save(root / "revC.docx")
+        sA = import_document(repo, cfg, SAMPLES / "SRS_BLDC_revA.pdf", doc="SRS", rev="A")
+        SR.keep_source(repo, sA["import_id"], SAMPLES / "SRS_BLDC_revA.pdf")
+        # --- why each block became what it is
+        items = repo.items(doc="SRS")
+        why = {i["id"]: i["attrs"].get("why", "") for i in items}
+        assert all(why[i["id"]] for i in items), [i["id"] for i in items if not why[i["id"]]]
+        req = next(i for i in items if i["type"] in ("SYS2", "SWE1") and "PWR" in i["id"])
+        assert "의무 표현" in why[req["id"]] and ("SYS.2" in why[req["id"]] or "SW 요구" in why[req["id"]]) and "신뢰도" in why[req["id"]]
+        assert any("설명문 표현" in why[i["id"]] or "의무 표현" in why[i["id"]] and "없음" in why[i["id"]] for i in items if i["type"] == "INFO")
+        assert any("핀 배치 표" in why[i["id"]] for i in items if i["type"] == "HSI")
+        assert all("그림" in why[i["id"]] for i in items if i["type"] == "FIG")
+        # --- pictures located on the original pages, list in original order
+        L = SR.locate(repo, sA["import_id"], force=True, cfg=cfg)
+        figs = [i for i in L["items"] if i["type"] == "FIG"]
+        assert len(figs) == 2 and all(f["id"] in L["locs"] and f["file"] and f["why"] for f in figs)
+        assert L["locs"][figs[1]["id"]][0]["page"] >= L["locs"][figs[0]["id"]][0]["page"]
+        order = L["order"]
+        assert sorted(order) == sorted(i["id"] for i in L["items"])
+        pos = {i: k for k, i in enumerate(order)}
+        hdr = [i for i in L["items"] if i["type"] == "HDG"]
+        located = [i["id"] for i in L["items"] if i["id"] in L["locs"]]
+        keyof = lambda i: (L["locs"][i][0]["page"], L["locs"][i][0]["rects"][0][1])
+        assert [i for i in order if i in L["locs"]] == sorted(located, key=lambda i: (keyof(i), pos[i]))
+        # --- rev B preview: deleted item listed where it stood, details in document order with reasons
+        pv = import_document(repo, cfg, SAMPLES / "SRS_BLDC_revB.docx", doc="SRS", rev="B", dry_run=True)
+        ords = [x["ord"] for x in pv["details"]]
+        assert ords == sorted(ords) and all(x.get("why") is not None for x in pv["details"])
+        dl = next(x for x in pv["details"] if x["change"] == "deleted" and x["type"] in ("SYS2", "SWE1") and "IP6K9K" in x["prev_text"])
+        texts = [x.get("text") or "" for x in pv["details"]]
+        k = pv["details"].index(dl)
+        before = next(n for n, t in enumerate(texts) if t.startswith("2.2"))
+        after = next(n for n, t in enumerate(texts) if t.startswith("3 "))
+        assert before < k < after                                               # where it stood, not dumped at the end
+        sB = import_document(repo, cfg, SAMPLES / "SRS_BLDC_revB.docx", doc="SRS", rev="B")
+        sC = import_document(repo, cfg, root / "revC.docx", doc="SRS", rev="C")
+        fig = next(x for x in sC["details"] if x["type"] == "FIG")
+        assert fig["change"] == "modified" and fig["file"] and fig["prev_file"] and fig["file"] != fig["prev_file"]
+        rep = CH.analyze_local(repo, cfg, sB)
+        assert [r["ord"] for r in rep["rows"]] == sorted(r["ord"] for r in rep["rows"]) and all("why" in r for r in rep["rows"])
+        # --- each revision is seen as it was, even when the next one came within the same second
+        A = {i["id"]: i for i in SR.items_at(repo, sA["import_id"], cfg)}
+        Cs = {i["id"]: i for i in SR.items_at(repo, sC["import_id"], cfg)}
+        mod = sB["modified"][0]
+        assert A[mod]["text"] != Cs[mod]["text"]
+        assert A[fig["id"]]["file"] == fig["prev_file"] or A[fig["id"]]["file"] != Cs[fig["id"]]["file"]
+        assert dl["id"] in A and dl["id"] not in Cs
+
+
 if __name__ == "__main__":
     test_assistant_local_and_llm()
     test_revision_flow()
@@ -1296,4 +1358,5 @@ if __name__ == "__main__":
     test_evidence_safety_notify_layout()
     test_launcher_requirements_match_pyproject()
     test_windows_ca_bundle_for_pip()
+    test_source_compare_figures_reasons_order()
     print("OK")

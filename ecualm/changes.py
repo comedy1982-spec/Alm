@@ -344,9 +344,12 @@ def analyze_local(repo, cfg, summary: dict) -> dict:
                                                                "review_ids": imp["review"][:50], "retest_ids": imp["retest"][:50]},
                      "dependents": d.get("dependents") or [], "was_approved": d.get("was_approved", False),
                      "explain": _explain(d, c), "detail": " · ".join(_explain_parts(d, c, False)),
-                     "actions": _actions(kinds, sev, d, imp), "ai": ""})
+                     "actions": _actions(kinds, sev, d, imp), "ai": "",
+                     "ord": d.get("ord", 0), "why": d.get("why", ""), "file": d.get("file", ""),
+                     "prev_file": d.get("prev_file", ""), "caption": d.get("caption", ""), "ref_reqs": d.get("ref_reqs", [])})
+    # in the order of the document (deleted items where they stood); the screen can still sort by impact
     order = {"high": 0, "medium": 1, "low": 2}
-    rows.sort(key=lambda r: (order[r["severity"]], r["section"], r["id"]))
+    rows.sort(key=lambda r: (r["ord"], order[r["severity"]], r["id"]))
     kc = Counter(k for r in rows for k in r["kinds"])
     sc = Counter(r["severity"] for r in rows)
     retest = sorted({t for r in rows for t in r["impact"]["retest_ids"]})

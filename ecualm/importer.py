@@ -191,13 +191,19 @@ def build_candidates(blocks: list[Block], cfg: dict, mode: str, repo: Repo, doc:
         body = an.strip_native_id(text, nid)
         if forced_type:
             typ, conf = forced_type, 1.0
+            lv = ""
         elif mode == "crs":
             typ, conf = "CRS", 1.0
+            lv = "고객 문서(CRS)로 가져옴 → 고객 요구사항"
         elif mode in ("sys2", "swe1"):
             typ, conf = mode.upper(), 1.0
+            lv = f"{mode.upper()} 문서로 가져옴"
         else:
             typ, conf = an.level(body, section_path())
+            lv = an.level_reason(body, section_path())
         attrs = {"level_confidence": conf, "quantities": quantities(body)}
+        why = (extra_attrs or {}).pop("_why", None) or an.requirement_reason(body)[1]
+        attrs["why"] = why + (f" · {lv}" if lv else "")
         if nid:
             attrs["native_id"] = nid
         if extra_attrs:
@@ -213,21 +219,24 @@ def build_candidates(blocks: list[Block], cfg: dict, mode: str, repo: Repo, doc:
             label = f"{b.number} {b.text}".strip()
             path.append((b.level, label))
             cands.append({"kind": "hdg", "type": "HDG", "domain": "GEN", "title": b.text, "text": label,
-                          "attrs": {"level": b.level, "number": b.number}, "section": section_path(),
+                          "attrs": {"level": b.level, "number": b.number, "why": f"{b.level}단계 제목"}, "section": section_path(),
                           "source_loc": b.loc})
             _tag(cands[-1], b)
         elif b.kind == "para" and b.meta.get("reqif"):
             # one ReqIF object = one item: never split, the exchange file decides what a requirement is
             m = b.meta
             kind = "info" if mode == "info" else (m.get("reqif_kind") or ("req" if an.is_requirement(b.text) else "info"))
+            rwhy = ("정보 문서로 가져옴" if mode == "info" else
+                    f"ReqIF 객체 유형 '{m.get('reqif_type') or m.get('reqif_kind')}'" if m.get("reqif_kind") else
+                    an.requirement_reason(b.text)[1]) + " · ReqIF 객체 1개 = 항목 1개 (나누지 않음)"
             extra = {k: m[k] for k in ("reqif_id", "reqif_type", "reqif_category", "reqif_name", "reqif_supplier",
                                        "asil", "verification_method", "refs") if m.get(k)}
             extra["fields"] = dict(m.get("fields") or {})
             if kind == "req":
-                it = req_item(b.text, b.loc, extra)
+                it = req_item(b.text, b.loc, {**extra, "_why": rwhy})
             else:
                 it = {"kind": "info", "type": "INFO", "domain": "GEN", "title": b.text[:80], "text": b.text,
-                      "attrs": extra, "section": section_path(), "source_loc": b.loc}
+                      "attrs": {**extra, "why": rwhy}, "section": section_path(), "source_loc": b.loc}
             if m.get("native_id"):
                 it["attrs"]["native_id"] = m["native_id"]
             cands.append(it)
@@ -251,19 +260,24 @@ def build_candidates(blocks: list[Block], cfg: dict, mode: str, repo: Repo, doc:
                 if refs:
                     a["refs"] = sorted(set(a.get("refs", []) + refs))
                 cands.append({"kind": "info", "type": "INFO", "domain": "GEN", "title": b.text[:80], "text": b.text,
-                              "attrs": {"meta_of": True}, "section": section_path(), "source_loc": b.loc})
+                              "attrs": {"meta_of": True, "why": f"바로 앞 요구사항({a.get('native_id') or '직전 항목'})의 속성 줄 (ASIL·검증·근거) → 그 요구사항에 반영"},
+                              "section": section_path(), "source_loc": b.loc})
                 continue
             if mode != "info" and an.is_requirement(b.text):
-                for part in an.split_atomic(b.text):
-                    if an.is_requirement(part):
-                        cands.append(req_item(part, b.loc))
+                parts = an.split_atomic(b.text)
+                for n, part in enumerate(parts, 1):
+                    split = f" · 한 문단에 의무 문장이 {len(parts)}개라 나눔 ({n}/{len(parts)})" if len(parts) > 1 else ""
+                    ok, r = an.requirement_reason(part)
+                    if ok:
+                        cands.append(req_item(part, b.loc, {"_why": r + split}))
                     else:
                         cands.append({"kind": "info", "type": "INFO", "domain": "GEN", "title": part[:80],
-                                      "text": part, "attrs": {}, "section": section_path(), "source_loc": b.loc})
+                                      "text": part, "attrs": {"why": r + split}, "section": section_path(), "source_loc": b.loc})
             else:
+                at = {"list_level": b.list_level} if b.list_level >= 0 else {}
+                at["why"] = "정보 문서로 가져옴" if mode == "info" else an.requirement_reason(b.text)[1]
                 cands.append({"kind": "info", "type": "INFO", "domain": "GEN", "title": b.text[:80], "text": b.text,
-                              "attrs": {"list_level": b.list_level} if b.list_level >= 0 else {},
-                              "section": section_path(), "source_loc": b.loc})
+                              "attrs": at, "section": section_path(), "source_loc": b.loc})
         elif b.kind == "table":
             kind = table_kind(b.grid, cfg, an) if mode != "info" else "plain"
             headers_raw = [c["t"] for c in b.grid[0]] if b.grid else []
@@ -277,14 +291,17 @@ def build_candidates(blocks: list[Block], cfg: dict, mode: str, repo: Repo, doc:
                     if not text or all(c.get("skip") for c in row) or not an.is_requirement(text):
                         continue
                     fields = {headers_raw[k]: v for k, v in enumerate(vals) if k not in (ci_text, ci_id) and v and k < len(headers_raw)}
-                    extra = {"fields": fields, "table_caption": b.caption, "table_row": r_i}
+                    extra = {"fields": fields, "table_caption": b.caption, "table_row": r_i,
+                             "_why": f"요구사항 표의 {r_i}행 ('{headers[ci_text] if ci_text < len(headers) else '요구'}' 열) · " + an.requirement_reason(text)[1]}
                     it = req_item(text, f"{b.loc} row {r_i}", extra)
                     if ci_id >= 0 and vals[ci_id].strip():
                         it["attrs"]["native_id"] = vals[ci_id].strip()
                     cands.append(it)
             else:
+                twhy = {"pinmap": "핀 배치 표 → 행마다 HSI 항목도 만듦",
+                        "plain": "일반 표 — 머리행에 요구사항·ID 열이 없어 요구사항 표로 보지 않음"}.get(kind, f"표 ({kind})")
                 tid = {"kind": "tbl", "type": "TBL", "domain": "GEN", "title": b.caption or "표",
-                       "text": table_text(b.grid), "attrs": {"grid": b.grid, "caption": b.caption, "table_kind": kind},
+                       "text": table_text(b.grid), "attrs": {"grid": b.grid, "caption": b.caption, "table_kind": kind, "why": twhy},
                        "section": section_path(), "source_loc": b.loc}
                 cands.append(tid)
                 _tag(tid, b)
@@ -296,12 +313,15 @@ def build_candidates(blocks: list[Block], cfg: dict, mode: str, repo: Repo, doc:
                         fields = {headers_raw[k]: v for k, v in enumerate(vals) if v and k < len(headers_raw)}
                         text = " / ".join(f"{k}: {v}" for k, v in fields.items())
                         it = req_item(text, f"{b.loc} row {r_i}",
-                                      {"fields": fields, "table_caption": b.caption, "table_row": r_i}, forced_type="HSI")
+                                      {"fields": fields, "table_caption": b.caption, "table_row": r_i,
+                                       "_why": f"핀 배치 표의 {r_i}행 → HW/SW 인터페이스(HSI)"}, forced_type="HSI")
                         it["lint"] = []
                         it["attrs"].pop("native_id", None)
                         cands.append(it)
         elif b.kind == "figure":
-            attrs = {"caption": b.caption, "labels": b.text, "render": b.style}
+            attrs = {"caption": b.caption, "labels": b.text, "render": b.style,
+                     "why": {"chart": "차트 — 데이터가 내용", "smartart": "SmartArt 도형 — 안의 글자도 내용",
+                             "vector-shapes": "도형 그림 — 안의 글자도 내용"}.get(b.style, "그림 — 이미지가 바뀌면 변경으로 봄")}
             text = b.caption or ""
             if b.image:
                 attrs.update(save_asset(repo.assets, b.image, b.image_ext))
@@ -559,7 +579,8 @@ def import_document(repo: Repo, cfg: dict, path: str | Path, doc: str | None = N
             if o["status"] == "deleted":
                 repo.update(oid, {**base, "attrs": merged_attrs, "status": "draft"}, change="restored", import_id=import_id, by=user)
                 summary["restored"].append(oid)
-                det.append({"id": oid, "change": "restored", "type": o["type"], "text": c["text"], "section": c["section"]})
+                det.append({"id": oid, "change": "restored", "type": o["type"], "text": c["text"], "section": c["section"],
+                            "ord": c["ord"], "why": c["attrs"].get("why", "")})
             elif o["fingerprint"] == c["fingerprint"] and o["text"] == c["text"] and not _doc_attrs_changed(o["attrs"], c["attrs"]):
                 repo.update(oid, {"ord": c["ord"], "section": c["section"], "source_loc": c["source_loc"],
                                   "doc_rev": rev, "attrs": merged_attrs, "lint": base["lint"]},
@@ -574,7 +595,9 @@ def import_document(repo: Repo, cfg: dict, path: str | Path, doc: str | None = N
                 repo.update(oid, changes, change="modified", import_id=import_id, by=user)
                 summary["modified"].append(oid)
                 det.append({"id": oid, "change": "modified", "type": o["type"], "text": c["text"], "prev_text": o["text"],
-                            "section": c["section"], "was_approved": o["status"] == "approved",
+                            "section": c["section"], "was_approved": o["status"] == "approved", "ord": c["ord"],
+                            "why": c["attrs"].get("why", ""), "file": c["attrs"].get("file", ""),
+                            "prev_file": o["attrs"].get("file", ""), "caption": c["attrs"].get("caption", ""),
                             "native_id": c["attrs"].get("native_id") or o["attrs"].get("native_id", ""),
                             "attrs_before": _attr_sig(o["attrs"]), "attrs_after": _attr_sig(c["attrs"]),
                             "dependents": [l["src"] for l in repo.links(oid) if l["dst"] == oid],
@@ -591,7 +614,9 @@ def import_document(repo: Repo, cfg: dict, path: str | Path, doc: str | None = N
             summary["new"].append(new_id)
             if typ not in ("HDG", "INFO"):
                 det.append({"id": new_id, "change": "new", "type": typ, "text": c["text"], "section": c["section"],
-                            "native_id": c["attrs"].get("native_id", ""), "attrs_after": _attr_sig(c["attrs"])})
+                            "native_id": c["attrs"].get("native_id", ""), "attrs_after": _attr_sig(c["attrs"]),
+                            "ord": c["ord"], "why": c["attrs"].get("why", ""), "file": c["attrs"].get("file", ""),
+                            "caption": c["attrs"].get("caption", "")})
 
     # references the author wrote ("근거: REQ-PWR-009") become trace links inside this document
     ref_links = 0
@@ -614,6 +639,16 @@ def import_document(repo: Repo, cfg: dict, path: str | Path, doc: str | None = N
     summary["media_links"] = link_media(repo, cfg, doc, cands)
 
     matched_ids = set(matches.values())
+    # deleted items are listed where they stood in the old revision: right after the old neighbour that is still there
+    new_ord = {c["_id"]: c["ord"] for c in cands if c.get("_id")}
+    old_sorted = sorted(olds, key=lambda o: o["ord"])
+    del_pos, last = {}, 0
+    for o in old_sorted:
+        if o["id"] in matched_ids:
+            last = new_ord.get(o["id"], last)
+        else:
+            last = last + 0.01
+            del_pos[o["id"]] = last
     # where a withdrawn requirement's ID still appears in the new revision (e.g. "shall" softened to "should",
     # so the sentence is no longer captured as a requirement), keep that text for the change analysis
     mention = {}
@@ -627,10 +662,18 @@ def import_document(repo: Repo, cfg: dict, path: str | Path, doc: str | None = N
             repo.update(o["id"], {"status": "deleted", "doc_rev": rev}, change="deleted", import_id=import_id, by=user)
             summary["deleted"].append(o["id"])
             det.append({"id": o["id"], "change": "deleted", "type": o["type"], "prev_text": o["text"], "section": o["section"],
+                        "ord": del_pos.get(o["id"], 0), "why": o["attrs"].get("why", ""),
+                        "prev_file": o["attrs"].get("file", ""), "caption": o["attrs"].get("caption", ""),
                         "native_id": o["attrs"].get("native_id", ""), "attrs_before": _attr_sig(o["attrs"]),
                         "still_in_doc": mention.get(o["attrs"].get("native_id") or "\0", ""),
                         "dependents": [l["src"] for l in repo.links(o["id"]) if l["dst"] == o["id"]]})
 
+    # pictures and tables: which requirements refer to them (links made from "그림 3 참조" and from position)
+    for d in det:
+        if d["type"] in ("FIG", "TBL") and d["change"] != "deleted" and "ref_reqs" not in d:
+            d["ref_reqs"] = [l["src"] for l in repo.links(d["id"]) if l["dst"] == d["id"] and l["role"] == "refers"
+                             and (repo.get(l["src"]) or {}).get("type") in REQ_TYPES]
+    det.sort(key=lambda d: d.get("ord", 0))               # in the order of the document
     summary["suspect_links"] = repo.con.execute("SELECT COUNT(*) FROM links WHERE suspect=1").fetchone()[0]
     if dry_run:
         repo.con.rollback()

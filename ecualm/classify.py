@@ -80,6 +80,60 @@ class Analyzer:
             return False
         return any(r.search(t) for r in self.req_res)
 
+    def requirement_reason(self, text: str) -> tuple[bool, str]:
+        """is_requirement, with the words that decided it (shown to the user as the reason for the split)."""
+        t = text.strip()
+        if len(t) < 8:
+            return False, "문장이 너무 짧음 (8자 미만)"
+        for r in self.info_res:
+            m = r.search(t)
+            if m:
+                return False, f"설명문 표현 '{m.group(0).strip()[:24]}' 로 시작"
+        for r in self.req_res:
+            m = r.search(t)
+            if m:
+                a, b = m.start(), m.end()
+                while a > 0 and a > m.start() - 10 and not t[a - 1].isspace():     # whole word: "유지해야 한다"
+                    a -= 1
+                while b < len(t) and b < m.end() + 4 and not t[b].isspace() and t[b] not in ".,;:)":
+                    b += 1
+                return True, f"의무 표현 '{t[a:b].strip()[:28]}'"
+        return False, "의무 표현(…해야 한다, …할 것, shall, must 등)이 없음"
+
+    def explain(self, item: dict) -> str:
+        """Reason for an item imported before reasons were recorded, worked out again from its text."""
+        t, typ = item.get("text", ""), item.get("type", "")
+        if typ == "HDG":
+            return "제목"
+        if typ == "FIG":
+            return "그림 — 이미지가 바뀌면 변경으로 봄"
+        if typ == "TBL":
+            return "표 — 요구사항 표가 아니어서 표 하나를 항목 하나로"
+        ok, r = self.requirement_reason(t)
+        if typ in ("SYS2", "SWE1"):
+            return r + " · " + self.level_reason(t, item.get("section", ""))
+        if typ == "CRS":
+            return r + " · 고객 문서(CRS)로 가져옴"
+        return r
+
+    def level_reason(self, text: str, section: str = "") -> str:
+        """Why level() picked SYS.2 or SWE.1: the section hints and keywords that scored."""
+        lvl, conf = self.level(text, section)
+        hay = f"{section} {text}".lower()
+        why = []
+        for hint in self.cfg.get("level_section_hints", {}).get(lvl, []):
+            if hint.lower() in section.lower():
+                why.append(f"장 제목 '{hint}'"); break
+        words = [w for w in self.cfg["level_keywords"].get(lvl, []) if w.lower() in hay][:3]
+        if words:
+            why.append("단어 " + ", ".join(f"'{w}'" for w in words))
+        if lvl == "SWE1" and re.search(r"\d+\s*(ms|us|μs|µs)\s*(주기|cycle|period|마다)", hay, re.I):
+            why.append("주기 표현 (ms 주기)")
+        name = {"SYS2": "시스템 요구(SYS.2)", "SWE1": "SW 요구(SWE.1)"}.get(lvl, lvl)
+        if not why:
+            return f"{name}: 구분할 단서가 없어 기본값 (신뢰도 {conf:.0%})"
+        return f"{name}: " + " · ".join(why) + f" (신뢰도 {conf:.0%})"
+
     def native_id(self, text: str) -> str:
         # only an ID that opens the statement ("[REQ-PWR-001] ...", "REQ-PWR-001: ...") is the item's own ID;
         # an ID in the middle of a sentence ("...코딩되며(REQ-EOL-004)...") is a reference to another requirement

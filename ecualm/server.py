@@ -238,9 +238,9 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                         if what == "meta":
                             return self._send(200, sources.meta(repo, iid))
                         if what == "locs":
-                            return self._send(200, sources.locate(repo, iid))
+                            return self._send(200, sources.locate(repo, iid, cfg=self.cfg))
                         if what == "html":
-                            return self._send(200, sources.html(repo, iid))
+                            return self._send(200, sources.html(repo, iid, cfg=self.cfg))
                         if what == "page" and len(parts) > 2:
                             return self._send(200, sources.page_png(repo, iid, int(parts[2]), int(qs.get("dpi", ["110"])[0])),
                                               "image/png", {"Cache-Control": "private, max-age=86400"})

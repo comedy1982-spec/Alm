@@ -306,6 +306,14 @@ body.win header .strip,body.win #btnImport,body.win #btnXlsx,body.win #btnAudit,
 .svi.chg{border-left-color:var(--warn)}.svi.new{border-left-color:var(--ok)}
 .svi .top{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:3px}
 .svi .t{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.pvwhy,.pvref{font-size:11.5px;color:var(--muted);margin-top:5px}.pvwhy b,.pvref b{color:var(--ink);font-weight:600}
+.svi .why{font-size:11.5px;color:var(--muted);margin-top:4px;border-top:1px dashed var(--line);padding-top:3px}
+.svi .why b{color:var(--ink);font-weight:600}
+.svi .lnk{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:5px;font-size:11.5px}
+.svi.pick{outline:2px dashed var(--accent);outline-offset:-2px}
+.svthumb{display:block;max-width:100%;max-height:140px;margin:4px 0;border:1px solid var(--line);border-radius:4px;background:#fff}
+.svfig{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0}.svfig figure{margin:0;flex:1 1 200px}.svfig figcaption{font-size:11px;color:var(--muted)}
+.svfig img{max-width:100%;max-height:180px;border:1px solid var(--line);border-radius:4px;background:#fff}
 .svh{font-weight:600;font-size:13px;margin:12px 2px 6px;color:var(--muted);cursor:pointer;border-radius:4px;padding:2px 4px}
 .svh.sel{color:var(--accent);outline:2px solid var(--accent)}
 .shtml{background:var(--panel);padding:14px 18px;border-radius:8px;font-size:13px}
@@ -884,7 +892,8 @@ async function api(path, body){
   if(r.status===409&&j.gate){ gateDlg(j.gate); throw new Error(`${j.gate.id} 승인 기준 미충족 ${j.gate.blockers.length}건`); }
   if(!r.ok) throw new Error(j.error||r.status); return j;
 }
-async function load(){
+async function load(){ await loadState(); render(); }
+async function loadState(){ // data only: the screen stays as it is (used where a redraw would lose the place)
   S = STATIC ? STATIC.state : await api('/api/state');
   S.byId=Object.fromEntries(S.items.map(i=>[i.id,i])); S.up={}; S.down={};
   for(const l of S.links){(S.up[l.src]||=[]).push(l);(S.down[l.dst]||=[]).push(l);}
@@ -893,7 +902,6 @@ async function load(){
   bellRefresh();
   $('#proj').textContent=S.project+(STATIC?'':' ▾'); $('#proj').onclick=STATIC?null:projMenu;
   $('#docNames').innerHTML=S.docs.map(d=>`<option value="${esc(d.doc)}">`).join('');
-  render();
 }
 const asset=f=>STATIC?(STATIC.assets[f]||''):'/assets/'+encodeURIComponent(f);
 const stageItems=sid=>S.items.filter(i=>S.stageById[sid].types.includes(i.type)&&i.status!=='deleted');
@@ -1834,15 +1842,25 @@ async function runImport(dry){
   const r=await fetch('/api/import',{method:'POST',body:await f.arrayBuffer(),headers:{'X-ECUALM':'1','X-Filename':encodeURIComponent(f.name),'X-Doc':encodeURIComponent($('#impDoc').value.trim()),'X-Rev':encodeURIComponent($('#impRev').value.trim()),'X-Mode':$('#impMode').value,'X-Dry-Run':dry?'1':'0'}});
   const s=await r.json(); if(!r.ok) throw new Error(s.error); return s;
 }
+function pvRow(d){ // one line of the import preview, in document order
+  const im=(f,l)=>f?`<figure><img src="${asset(f)}" alt="${l} 그림" loading="lazy"></figure>`:'';
+  const fig=d.type==='FIG'&&(d.file||d.prev_file), imgChanged=fig&&d.change==='modified'&&d.file!==d.prev_file;
+  const refs=d.ref_reqs?.length?`<div class="pvref"><b>참조하는 요구사항</b> ${d.ref_reqs.map(x=>`<span class="id">${esc(S.byId[x]?.attrs?.native_id||x)}</span>`).join(' ')}</div>`:'';
+  const why=d.why?`<div class="pvwhy" title="이 항목을 이 종류로 나눈 이유"><b>분류 사유</b> ${esc(d.why)}</div>`:'';
+  const before=fig?`<div class="svfig">${d.change!=='new'?im(d.prev_file,'이전'):''}</div>${d.prev_text?`<div>${esc(d.prev_text)}</div>`:''}`:(d.prev_text?esc(d.prev_text):'<span class="muted">없음</span>');
+  const after=fig?`<div class="svfig">${d.change!=='deleted'?im(d.file,'새 개정'):''}</div>${d.text?`<div>${d.prev_text&&d.prev_text!==d.text?wordDiff(d.prev_text,d.text):esc(d.text)}</div>`:''}${imgChanged?'<span class="chip warn">이미지 변경</span>':''}`
+    :(d.text?(d.prev_text?wordDiff(d.prev_text,d.text):esc(d.text)):'<span class="muted">rev에서 찾지 못함 → ID 폐기</span>');
+  return `<div class="diffrow"><div class="l"><span class="id" style="--c:${tcolor(d.type)}">${esc(d.native_id||d.id)}</span>${d.native_id?`<span class="muted mono" style="font-size:11px">${esc(d.id)}</span>`:''}<span><span class="tag ${d.change}">${{modified:'변경',new:'신규',deleted:'삭제',restored:'복원'}[d.change]}</span>${MEDIA(d.type)?` <span class="chip">${d.type==='FIG'?'그림':'표'}</span>`:''}</span>${d.section?`<span class="muted" style="font-size:11px">${esc(d.section)}</span>`:''}${d.was_approved?'<span class="muted" style="font-size:11px">승인 → 초안으로 되돌림</span>':''}${d.dependents?.length?`<span class="muted" style="font-size:11px">하위 ${d.dependents.length}건 Suspect 예정</span>`:''}</div>
+    <div class="c"><small>이전</small>${before}</div><div class="c"><small>새 개정</small>${after}${refs}${why}</div></div>`;
+}
 $('#impPreview').onclick=async()=>{
   $('#impPreview').disabled=true;
   try{const s=await runImport(true); pendingImport=s;
-    $('#pvTitle').textContent=`${s.doc} rev ${s.rev} — 변경 미리보기`;
+    $('#pvTitle').textContent=`${s.doc} rev ${s.rev} — 변경 미리보기 (원문 순서)`;
     $('#pvCards').innerHTML=`<div class="card ok"><b>${s.new.length}</b>신규</div><div class="card warn"><b>${s.modified.length}</b>변경</div><div class="card err"><b>${s.deleted.length}</b>삭제</div><div class="card"><b>${s.unchanged}</b>동일</div><div class="card"><b>${Object.entries(s.by_type).filter(([k])=>REQ(k)).reduce((a,[,v])=>a+v,0)}</b>요구사항·HSI</div>`;
-    const det=s.details.filter(d=>d.change!=='new'||REQ(d.type)); const isFirst=!s.modified.length&&!s.deleted.length&&!s.unchanged;
+    const det=s.details.filter(d=>d.change!=='new'||REQ(d.type)||MEDIA(d.type)); const isFirst=!s.modified.length&&!s.deleted.length&&!s.unchanged;
     $('#pvList').innerHTML=isFirst?`<div class="muted" style="font-size:13px;padding:8px 0">첫 임포트: ${Object.entries(s.by_type).map(([k,v])=>`${k} ${v}`).join(' · ')}</div>`+det.slice(0,60).map(d=>`<div class="diffrow"><div class="l"><span class="id" style="--c:${tcolor(d.type)}">${esc(d.id)}</span><span class="muted" style="font-size:11px">${esc(d.section)}</span></div><div class="c">${esc(d.text)}</div></div>`).join('')
-      :det.map(d=>`<div class="diffrow"><div class="l"><span class="id" style="--c:${tcolor(d.type)}">${esc(d.id)}</span><span><span class="tag ${d.change}">${{modified:'변경',new:'신규',deleted:'삭제',restored:'복원'}[d.change]}</span></span>${d.was_approved?'<span class="muted" style="font-size:11px">승인 → 초안으로 되돌림</span>':''}${d.dependents?.length?`<span class="muted" style="font-size:11px">하위 ${d.dependents.length}건 Suspect 예정</span>`:''}</div>
-         <div class="c"><small>이전</small>${d.prev_text?esc(d.prev_text):'<span class="muted">없음</span>'}</div><div class="c"><small>새 개정</small>${d.text?(d.prev_text?wordDiff(d.prev_text,d.text):esc(d.text)):'<span class="muted">rev에서 찾지 못함 → ID 폐기</span>'}</div></div>`).join('')||'<div class="muted">변경 없음</div>';
+      :det.map(pvRow).join('')||'<div class="muted">변경 없음</div>';
     $('#pvNote').textContent=$('#impMode').value==='crs'&&$('#impDerive').checked?'가져온 뒤 SYS.1 → SYS.2 전개를 실행해 SRS 초안을 만듭니다.':'';
     $('#impStep1').hidden=true;$('#impStep2').hidden=false; analyzePreview(s);
   }catch(e){toast('실패: '+e.message);} $('#impPreview').disabled=false;
@@ -2383,7 +2401,7 @@ async function reqifDlg(st){
 }
 
 // ---------------- original document side by side ----------------
-const SV={zoom:1,only:false,q:'',A:null,B:null,sel:null};
+const SV={zoom:1,only:false,q:'',A:null,B:null,sel:null,link:null};
 async function openSource(doc,opt={}){
   const imps=(S.imports||[]).filter(i=>i.doc===doc).sort((a,b)=>b.at-a.at);
   if(!imps.length){toast('이 문서의 가져오기 기록이 없습니다');return;}
@@ -2391,7 +2409,7 @@ async function openSource(doc,opt={}){
 }
 async function svLoad(iid){
   const [m,l]=await Promise.all([api(`/api/source/${iid}/meta`),api(`/api/source/${iid}/locs`)]);
-  const r={meta:m,locs:l.locs,items:l.items,byId:Object.fromEntries(l.items.map(i=>[i.id,i])),missing:new Set(l.missing)};
+  const r={meta:m,locs:l.locs,items:l.items,byId:Object.fromEntries(l.items.map(i=>[i.id,i])),missing:new Set(l.missing),order:l.order||l.items.map(i=>i.id)};
   if(m.kind==='html') r.html=(await api(`/api/source/${iid}/html`)).html;
   return r;
 }
@@ -2404,7 +2422,8 @@ async function viewSource(){
 function svState(id){ // change between revisions (compare mode) or in this import
   if(!SV.A){ const it=SV.B.byId[id]; return it?.change==='modified'?'chg':it?.change==='created'||it?.change==='restored'?'new':''; }
   const a=SV.A.byId[id], b=SV.B.byId[id];
-  if(a&&!b) return 'del'; if(b&&!a) return 'new'; if(a&&b&&a.text!==b.text) return 'chg'; return '';
+  if(a&&!b) return 'del'; if(b&&!a) return 'new';
+  if(a&&b&&(a.text!==b.text||(a.type==='FIG'&&(a.sha||a.file)!==(b.sha||b.file)))) return 'chg'; return '';
 }
 function svPages(R,side){
   const m=R.meta;
@@ -2416,14 +2435,60 @@ function svPages(R,side){
      ${(byPage[n]||[]).map(([id,rs])=>{const st=svState(id);return rs.map((r,k)=>`<div class="ov ${st} ${SV.sel===id?'sel':''}" data-i="${esc(id)}" style="left:${r[0]/p.w*100}%;top:${r[1]/p.h*100}%;width:${(r[2]-r[0])/p.w*100}%;height:${(r[3]-r[1])/p.h*100}%" title="${esc((R.byId[id]?.native_id||id)+' · '+id)}">${k===0&&SV.sel===id?`<b>${esc(R.byId[id]?.native_id||id)}</b>`:''}</div>`).join('');}).join('')}
      <span class="pgn">${n+1}</span></div>`).join('');
 }
+const MEDIA=t=>t==='FIG'||t==='TBL';
+function svLinks(id){ // requirement <-refers-> picture/table, both directions
+  const it=S.byId[id]; if(!it) return [];
+  return MEDIA(it.type)?(S.down[id]||[]).filter(l=>l.role==='refers').map(l=>l.src):(S.up[id]||[]).filter(l=>l.role==='refers'&&MEDIA(S.byId[l.dst]?.type)).map(l=>l.dst);
+}
+function svWhy(i){ return i.why?`<div class="why" title="이 항목을 이 종류로 나눈 이유">${MEDIA(i.type)||i.type==='HDG'?'':`<b>${i.type==='INFO'?'정보':i.type==='CRS'?'고객 요구':'요구사항'}</b> · `}${esc(i.why)}</div>`:''; }
+function svLinkRow(i){
+  if(!S.byId[i.id]||S.byId[i.id].status==='deleted'||i.type==='HDG'||i.type==='INFO') return '';
+  const L=svLinks(i.id), media=MEDIA(i.type), can=!STATIC&&atLeast('engineer');
+  if(!L.length&&!can) return '';
+  return `<div class="lnk"><span class="muted">${media?'참조하는 요구사항':'참조 그림·표'}</span>${L.map(x=>`<span class="id" data-jump="${esc(x)}" style="--c:${tcolor(S.byId[x]?.type)};cursor:pointer" title="${esc((S.byId[x]?.title||S.byId[x]?.text||'').slice(0,120))}">${esc(S.byId[x]?.attrs?.native_id||x)}</span>`).join('')||'<span class="muted">없음</span>'}
+    ${can?`<button class="btn sm" data-lk="${esc(i.id)}">${SV.link?.from===i.id?'연결 끝내기':media?'요구사항 연결':'그림·표 연결'}</button>`:''}</div>`;
+}
+function svThumb(i){ return i.type==='FIG'&&i.file?`<img class="svthumb" src="${asset(i.file)}" alt="${esc(i.caption||'그림')}" loading="lazy">`:''; }
 function svList(){
   const R=SV.B, q=SV.q.trim().toLowerCase();
-  const rows=R.items.filter(i=>!['FIG'].includes(i.type)&&(!SV.only||svState(i.id))&&(!q||(i.id+' '+i.native_id+' '+i.text).toLowerCase().includes(q)));
+  const rows=R.order.map(id=>R.byId[id]).filter(i=>i&&(!SV.only||svState(i.id))&&(!q||(i.id+' '+i.native_id+' '+i.text+' '+(i.caption||'')).toLowerCase().includes(q)));
   return rows.map(i=>{const st=svState(i.id), cur=S.byId[i.id];
     if(i.type==='HDG') return `<div class="svh" data-i="${esc(i.id)}">${esc(i.text)}</div>`;
-    return `<div class="svi ${SV.sel===i.id?'sel':''} ${st}" data-i="${esc(i.id)}"><div class="top"><span class="id" style="--c:${tcolor(i.type)}">${esc(i.native_id||i.id)}</span>${i.native_id?`<span class="muted mono" style="font-size:11px">${esc(i.id)}</span>`:''}
-      ${st==='chg'?'<span class="chip warn">이번 개정 변경</span>':st==='new'?'<span class="chip new">신규</span>':''}${cur?`<span class="chip ${cur.status}">${esc(cur.status)}</span>`:''}${R.missing.has(i.id)?'<span class="chip" title="원문에서 문장을 찾지 못함">위치 없음</span>':''}
-      <span class="spacer"></span><button class="btn sm" data-det="${esc(i.id)}" title="항목 상세">상세</button></div><div class="t">${esc(i.text)}</div></div>`;}).join('')||'<div class="muted" style="padding:12px">해당 항목 없음</div>';
+    return `<div class="svi ${SV.sel===i.id?'sel':''} ${st} ${SV.link&&svPickable(i.id)?'pick':''}" data-i="${esc(i.id)}"><div class="top"><span class="id" style="--c:${tcolor(i.type)}">${esc(i.native_id||i.id)}</span>${i.native_id?`<span class="muted mono" style="font-size:11px">${esc(i.id)}</span>`:''}
+      ${st==='chg'?`<span class="chip warn">${i.type==='FIG'?'이번 개정 그림 변경':'이번 개정 변경'}</span>`:st==='new'?'<span class="chip new">신규</span>':''}${cur?`<span class="chip ${cur.status}">${esc(cur.status)}</span>`:''}${R.missing.has(i.id)?`<span class="chip" title="원문에서 ${i.type==='FIG'?'그림 영역을':'문장을'} 찾지 못함">위치 없음</span>`:''}
+      <span class="spacer"></span><button class="btn sm" data-det="${esc(i.id)}" title="항목 상세">상세</button></div>${svThumb(i)}<div class="t">${esc(i.type==='FIG'?(i.caption||'(캡션 없는 그림)'):i.text)}</div>${svWhy(i)}${svLinkRow(i)}</div>`;}).join('')||'<div class="muted" style="padding:12px">해당 항목 없음</div>';
+}
+function svPickable(id){ // in link mode: what the clicked item may be linked to
+  const it=S.byId[id], from=S.byId[SV.link?.from]; if(!it||!from||id===from.id) return false;
+  return MEDIA(from.type)?REQ(it.type):MEDIA(it.type);
+}
+async function svToggleLink(id){
+  const from=S.byId[SV.link.from], it=S.byId[id];
+  const [src,dst]=MEDIA(from.type)?[id,from.id]:[from.id,id];
+  const on=svLinks(from.id).includes(id);
+  try{ await api(on?'/api/link/delete':'/api/link',{src,role:'refers',dst}); await loadState(); toast(on?`${src} → ${dst} 연결을 지웠습니다`:`${src} → ${dst} 연결했습니다 (참조)`); }catch(e){ toast(e.message); }
+  svRedraw();
+}
+function svRedraw(){ if(!SV.A){ $('#svL').innerHTML=svList(); } else { const c=$('#svChg'); if(c) c.innerHTML=svChanges(); } svLinkBar(); svBind(); }
+function svLinkBar(){
+  const b=$('#svLinkBar'); if(!b) return; const f=SV.link&&S.byId[SV.link.from];
+  b.hidden=!f; if(!f) return;
+  b.innerHTML=`<b>${esc(f.attrs?.native_id||f.id)}</b> 에 ${MEDIA(f.type)?'연결할 요구사항':'연결할 그림·표'}을 목록이나 원문에서 누르세요. 다시 누르면 연결을 지웁니다. 지금 연결: ${svLinks(f.id).map(x=>esc(S.byId[x]?.attrs?.native_id||x)).join(', ')||'없음'} <button class="btn sm" id="svLinkDone">완료</button>`;
+  $('#svLinkDone').onclick=()=>{SV.link=null;svRedraw();};
+}
+function svChanges(){ // compare mode: everything that changed, in the order of the original
+  const A=SV.A, B=SV.B, seen=new Set(B.order), out=[];
+  const aIdx=Object.fromEntries(A.order.map((id,k)=>[id,k]));
+  const delAfter={}; let prev='';               // items only in the old revision go after their old neighbour
+  for(const id of A.order){ if(!seen.has(id)) (delAfter[prev]||=[]).push(id); else prev=id; }
+  for(const id of [...(delAfter['']||[]), ...B.order.flatMap(id=>[id,...(delAfter[id]||[])])]){ const st=svState(id); if(st) out.push([id,st]); }
+  if(!out.length) return '<div class="muted" style="padding:8px">두 개정 사이에 바뀐 항목이 없습니다.</div>';
+  const L={chg:'변경',new:'신규',del:'삭제'}, C={chg:'warn',new:'new',del:'err'};
+  return out.map(([id,st])=>{const b=B.byId[id], a=A.byId[id], i=b||a;
+    const fig=i.type==='FIG';
+    const body=fig?`<div class="svfig">${a?.file?`<figure><figcaption>이전</figcaption><img src="${asset(a.file)}" alt="이전 그림"></figure>`:''}${b?.file?`<figure><figcaption>새 개정</figcaption><img src="${asset(b.file)}" alt="새 그림"></figure>`:''}</div><div class="t">${esc(i.caption||'')}</div>`
+      :`<div class="t">${a&&b?wordDiff(a.text,b.text):esc(i.text)}</div>`;
+    return `<div class="svi ${st==='del'?'':st} ${SV.sel===id?'sel':''}" data-i="${esc(id)}" style="${st==='del'?'border-left-color:var(--err)':''}"><div class="top"><span class="chip ${C[st]}">${fig&&st==='chg'?'그림 변경':L[st]}</span><span class="id" style="--c:${tcolor(i.type)}">${esc(i.native_id||id)}</span>${i.native_id?`<span class="muted mono" style="font-size:11px">${esc(id)}</span>`:''}<span class="muted" style="font-size:11px">${esc(i.section||'')}</span><span class="spacer"></span>${S.byId[id]?`<button class="btn sm" data-det="${esc(id)}">상세</button>`:''}</div>${body}${svWhy(i)}${svLinkRow(i)}</div>`;}).join('');
 }
 function drawSource(){
   const B=SV.B, A=SV.A, imps=(S.imports||[]).filter(i=>i.doc===view.doc).sort((a,b)=>b.at-a.at);
@@ -2437,6 +2502,8 @@ function drawSource(){
    ${B.meta.note&&B.meta.kind!=='none'?`<div class="muted" style="font-size:12px;margin:-6px 0 8px">${esc(B.meta.note)}</div>`:''}
    <div class="filters"><input id="svQ" placeholder="검색 (ID, 원문 ID, 내용)" value="${esc(SV.q)}" style="flex:1;min-width:160px"><label class="row" style="font-size:12.5px;color:var(--muted);gap:5px"><input type="checkbox" id="svOnly" ${SV.only?'checked':''} style="width:auto"> 바뀐 항목만</label>
      <span class="lgd" style="margin:0"><span><i style="background:color-mix(in srgb,var(--warn) 40%,transparent)"></i>변경</span><span><i style="background:color-mix(in srgb,var(--ok) 40%,transparent)"></i>신규</span>${A?'<span><i style="background:color-mix(in srgb,var(--err) 40%,transparent)"></i>삭제(이전 개정)</span>':''}<span><i style="background:color-mix(in srgb,var(--accent) 45%,transparent)"></i>선택</span></span></div>
+   <div id="svLinkBar" class="pnl" hidden style="margin-bottom:8px;padding:8px 12px;font-size:12.5px;border-color:var(--accent)"></div>
+   ${A?`<details class="pnl" id="svChgBox" ${SV.chgOpen===false?'':'open'} style="margin-bottom:8px;padding:8px 12px"><summary style="cursor:pointer;font-weight:600">바뀐 항목 ${nChg}건 — 원문 순서</summary><div id="svChg" style="max-height:38vh;overflow:auto;margin-top:8px">${svChanges()}</div></details>`:''}
    <div id="svDiff"></div>
    <div class="sbs"><div class="pane" id="svL">${A?svPages(A,'A'):svList()}</div><div class="pane" id="svR">${svPages(B,'B')}</div></div>`;
   const C=$('#content');
@@ -2448,7 +2515,8 @@ function drawSource(){
   $('#svOnly').onchange=e=>{SV.only=e.target.checked;drawSource();};
   C.querySelectorAll('[data-attach]').forEach(inp=>inp.onchange=async()=>{const f=inp.files[0];if(!f)return;
     try{const r=await fetch(`/api/source/${inp.dataset.attach}/attach`,{method:'POST',body:await f.arrayBuffer(),headers:{'X-ECUALM':'1','X-Filename':encodeURIComponent(f.name)}});const j=await r.json();if(!r.ok)throw new Error(j.error);toast('원문을 연결했습니다');viewSource();}catch(e){toast(e.message);}});
-  svBind(); svDiff(); if(SV.sel) setTimeout(()=>svScroll(SV.sel,false),60);
+  if($('#svChgBox')) $('#svChgBox').ontoggle=e=>{SV.chgOpen=e.target.open;};
+  svBind(); svDiff(); svLinkBar(); if(SV.sel) setTimeout(()=>svScroll(SV.sel,false),60);
 }
 function svBind(){
   const C=$('#content');
@@ -2456,8 +2524,12 @@ function svBind(){
     if(ev.target.closest('[data-det]')) return;
     const id=e.dataset.i||e.dataset.items.split(' ')[0]; svSelect(id, e.closest('#svL')?'L':'R');});
   C.querySelectorAll('[data-det]').forEach(b=>b.onclick=ev=>{ev.stopPropagation();openItem(b.dataset.det);});
+  C.querySelectorAll('[data-lk]').forEach(b=>b.onclick=ev=>{ev.stopPropagation(); const id=b.dataset.lk; SV.link=SV.link?.from===id?null:{from:id}; svRedraw();
+    if(SV.link) toast(MEDIA(S.byId[id]?.type)?'이 그림·표를 참조하는 요구사항을 누르세요':'이 요구사항이 참조하는 그림·표를 누르세요');});
+  C.querySelectorAll('[data-jump]').forEach(b=>b.onclick=ev=>{ev.stopPropagation(); svSelect(b.dataset.jump);});
 }
 function svSelect(id,from){
+  if(SV.link){ if(svPickable(id)){ svToggleLink(id); return; } if(id!==SV.link.from){ toast(MEDIA(S.byId[SV.link.from]?.type)?'요구사항만 연결할 수 있습니다':'그림이나 표만 연결할 수 있습니다'); return; } }
   SV.sel=id; view.sel=id;
   document.querySelectorAll('#content .ov.sel,#content .svi.sel,#content .shtml .sel').forEach(e=>{e.classList.remove('sel');const b=e.querySelector('b');if(b)b.remove();});
   document.querySelectorAll(`#content [data-i="${CSS.escape(id)}"]`).forEach((e,k,all)=>{e.classList.add('sel'); if(e.classList.contains('ov')&&[...all].filter(x=>x.closest('.pane')===e.closest('.pane')&&x.classList.contains('ov')).indexOf(e)===0){const b=document.createElement('b');b.textContent=(SV.B.byId[id]||SV.A?.byId[id]||{}).native_id||id;e.appendChild(b);}});
@@ -2494,21 +2566,30 @@ function chRow(r,opts={}){
       ${r.kind_labels.map(k=>`<span class="chip link">${esc(k)}</span>`).join('')}${r.asil&&r.asil!=='QM'?`<span class="chip" style="border:1px solid var(--line);background:transparent">ASIL ${esc(r.asil)}</span>`:''}
       ${opts.saved?`<span class="spacer"></span><button class="btn sm" data-cmp="${esc(r.id)}" title="이전 개정 원문과 새 개정 원문을 나란히">원문 비교</button>`:''}</div>
     ${r.ai?`<div style="margin:4px 0"><b>AI</b> ${esc(r.ai)}</div>`:''}<div class="fields">${nums} ${esc(r.detail??r.explain)}</div>
-    ${r.change==='modified'||(r.change==='deleted'&&r.text)?`<div style="font-size:12.5px;margin-top:6px">${wordDiff(r.prev_text||'',r.text||'')}</div>`:r.change==='new'?`<div style="font-size:12.5px;margin-top:6px"><ins>${esc(r.text)}</ins></div>`:r.change==='deleted'?`<div style="font-size:12.5px;margin-top:6px"><del>${esc(r.prev_text)}</del></div>`:''}
+    ${r.type==='FIG'&&(r.file||r.prev_file)?chFig(r):r.change==='modified'||(r.change==='deleted'&&r.text)?`<div style="font-size:12.5px;margin-top:6px">${wordDiff(r.prev_text||'',r.text||'')}</div>`:r.change==='new'?`<div style="font-size:12.5px;margin-top:6px"><ins>${esc(r.text)}</ins></div>`:r.change==='deleted'?`<div style="font-size:12.5px;margin-top:6px"><del>${esc(r.prev_text)}</del></div>`:''}
+    ${r.ref_reqs?.length?`<div class="fields"><b>참조하는 요구사항</b> ${r.ref_reqs.map(x=>`<span class="id" ${S.byId[x]?`data-open="${esc(x)}" style="cursor:pointer"`:''}>${esc(S.byId[x]?.attrs?.native_id||x)}</span>`).join(' ')}</div>`:''}
+    ${r.why?`<div class="fields muted" title="이 항목을 이 종류로 나눈 이유"><b>분류 사유</b> ${esc(r.why)}</div>`:''}
     ${r.question?`<div class="fields"><b>고객 확인</b> ${esc(r.question)}</div>`:''}
     <div class="fields">${r.impact.review||r.impact.retest?`<b>영향</b> 재검토 ${r.impact.review} · 재시험 TC ${r.impact.retest}${r.impact.asil_items.length?` · ASIL 항목 ${r.impact.asil_items.length}`:''} · `:''}${r.actions.slice(0,opts.full?9:2).map(esc).join(' · ')}</div></div>`;
 }
+function chFig(r){
+  const im=(f,l)=>f?`<figure><figcaption>${l}</figcaption><img src="${asset(f)}" alt="${l} 그림" loading="lazy"></figure>`:'';
+  return `<div class="svfig" style="margin-top:6px">${r.change!=='new'?im(r.prev_file,'이전'):''}${r.change!=='deleted'?im(r.file,r.change==='new'?'새 그림':'새 개정'):''}</div>${r.caption?`<div style="font-size:12.5px">${r.prev_text&&r.text&&r.prev_text!==r.text?wordDiff(r.prev_text,r.text):esc(r.caption)}</div>`:''}`;
+}
 function chHTML(rep,opts={}){
-  const c=rep.counts, rows=rep.rows.filter(r=>!CH.sev||r.severity===CH.sev);
+  const c=rep.counts, SO={high:0,medium:1,low:2};
+  const rows=rep.rows.filter(r=>!CH.sev||r.severity===CH.sev).slice().sort((a,b)=>CH.bySev?(SO[a.severity]-SO[b.severity])||((a.ord||0)-(b.ord||0)):((a.ord||0)-(b.ord||0)));
   return `<div class="pnl" style="margin-bottom:12px"><div class="row"><h3>${rep.mode==='llm'?'AI 변경 분석':'변경 분석'}</h3><span class="chip">${rep.mode==='llm'?esc('AI · '+(rep.model||'')):'규칙 기반'}</span>${rep.ai_status?`<span class="muted" style="font-size:12px">${esc(rep.ai_status)}</span>`:''}</div>
     <ul style="margin:8px 0 4px;padding-left:18px">${rep.summary.map(s=>`<li>${esc(s)}</li>`).join('')}</ul>
     ${rep.questions?.length?`<div class="fields" style="margin-top:6px"><b>고객에게 확인할 점</b><ol style="margin:4px 0 0;padding-left:18px">${rep.questions.map(q=>`<li>${esc(q)}</li>`).join('')}</ol></div>`:''}
     <div class="fchips" style="margin-top:10px">${[['','전체',rep.rows.length],['high','영향 높음',c.severity.high||0],['medium','보통',c.severity.medium||0],['low','낮음',c.severity.low||0]].map(([v,l,n])=>`<button data-sev="${v}" class="${CH.sev===v?'on':''}" aria-pressed="${CH.sev===v}">${l} ${n}</button>`).join('')}
-    <span class="muted" style="font-size:12px;align-self:center;margin-left:6px">재검토 ${c.review} · 재시험 TC ${c.retest}</span></div></div>
+    <span class="muted" style="font-size:12px;align-self:center;margin-left:6px">재검토 ${c.review} · 재시험 TC ${c.retest}</span><span class="spacer"></span>
+    <span class="seg" role="group" aria-label="정렬"><button data-sort="doc" class="${CH.bySev?'':'on'}" aria-pressed="${!CH.bySev}">원문 순서</button><button data-sort="sev" class="${CH.bySev?'on':''}" aria-pressed="${!!CH.bySev}">영향 순</button></span></div></div>
     <div id="chRows">${rows.map(r=>chRow(r,opts)).join('')||'<div class="muted">해당 항목 없음</div>'}</div>`;
 }
 function bindCh(root,rep,opts,redraw){
   root.querySelectorAll('[data-sev]').forEach(b=>b.onclick=()=>{CH.sev=b.dataset.sev;redraw();});
+  root.querySelectorAll('[data-sort]').forEach(b=>b.onclick=()=>{CH.bySev=b.dataset.sort==='sev';redraw();});
   root.querySelectorAll('[data-pick]').forEach(b=>b.onchange=()=>{b.checked?CH.sel.add(b.dataset.pick):CH.sel.delete(b.dataset.pick);const n=$('#chCrN');if(n)n.textContent=CH.sel.size;});
   if(opts.saved) bindOpen(root);
   root.querySelectorAll('[data-cmp]').forEach(b=>b.onclick=ev=>{ev.stopPropagation();

@@ -163,6 +163,13 @@ def refine_candidates(cands: list[dict], cfg: dict, batch: int = 25) -> list[dic
             if r.get("domain") in cfg["domain_keywords"]:
                 nc["domain"] = r["domain"]
             nc["attrs"]["quantities"] = quantities(t)
+            notes = []
+            if nc["type"] != c["type"]:
+                notes.append(f"AI 가 {c['type']} → {nc['type']} 로 다시 분류")
+            if len(texts) > 1:
+                notes.append(f"AI 가 원자 요구 {len(texts)}개로 나눔")
+            if notes:
+                nc["attrs"]["why"] = (c["attrs"].get("why", "") + " · " if c["attrs"].get("why") else "") + " · ".join(notes)
             nc["attrs"]["ai"] = {"verification_criteria": r.get("verification_criteria", ""),
                                  "split_from": c["text"] if len(texts) > 1 else ""}
             nc["lint"] = an.lint(t, nc["type"]) + [{"rule": "ai", "sev": "info", "msg": s} for s in r.get("issues", [])]
