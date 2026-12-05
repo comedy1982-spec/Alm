@@ -1072,6 +1072,32 @@ def test_units_gate_validation_state():
             pass
 
 
+def test_sys3_block_diagram():
+    """SYS.2 -> SYS.3 gives a block diagram: placed elements and assumed default interfaces, once."""
+    from ecualm.stages import derive, sys3_diagram
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td); write_default_config(root); cfg = load_config(root); repo = Repo(root)
+        import_document(repo, cfg, SAMPLES / "CRS_eLSD_ECU_rev1.0.docx", doc="CRS", rev="1.0", mode="crs")
+        derive(repo, cfg, "SYS1", "SYS2")
+        r = derive(repo, cfg, "SYS2", "SYS3")
+        blocks = {i["title"]: i for i in repo.items(type_="SYS3")}
+        ifs = repo.items(type_="IF")
+        assert r["diagram"]["placed"] == len(blocks) >= 5 and len(r["diagram"]["interfaces"]) == len(ifs) >= 6
+        assert all(b["attrs"].get("canvas_layout") for b in blocks.values())
+        assert len({(b["attrs"]["canvas_layout"]["x"], b["attrs"]["canvas_layout"]["y"]) for b in blocks.values()}) == len(blocks)
+        pwm = next(i for i in ifs if i["attrs"]["signal_class"] == "pwm")
+        assert pwm["attrs"]["assumed"] and pwm["attrs"]["canvas"] == "SYS3" and pwm["status"] == "draft"
+        assert pwm["attrs"]["from"] == blocks["제어기 MCU"]["id"] and pwm["attrs"]["to"] == blocks["구동 드라이버"]["id"]
+        assert {l["dst"] for l in repo.links(pwm["id"]) if l["role"] == "connects"} == {pwm["attrs"]["from"], pwm["attrs"]["to"]}
+        moved = blocks["제어기 MCU"]["id"]
+        from ecualm import arch
+        arch.set_layout(repo, {moved: {"x": 777, "y": 55}})
+        again = sys3_diagram(repo, cfg)                         # nothing is redrawn or moved back
+        assert again == {"placed": 0, "interfaces": []} and repo.get(moved)["attrs"]["canvas_layout"] == {"x": 777, "y": 55}
+        assert derive(repo, cfg, "SYS2", "SYS3")["diagram"]["interfaces"] == []
+        repo.con.close()
+
+
 def test_assistant_uses_document_knowledge():
     """A "what is X" question is answered from the descriptive paragraphs too, and general knowledge is kept apart."""
     from ecualm import assistant as AS
@@ -1084,6 +1110,11 @@ def test_assistant_uses_document_knowledge():
         assert K["info"] and K["info"][0]["type"] == "INFO" and "볼램프" in K["info"][0]["text"] and "목적" in K["info"][0]["section"]
         assert K["chapters"] and K["requirements"] <= K["total"]
         assert "암전류" in AS.search(repo, "암전류 요구사항 알려줘", 3)[0]["text"]
+        # the other language and table contents: "Safety goal" finds the table "안전 목표" with its ASIL column
+        assert AS.terms("Safety goal이 뭐고 등급이 뭐야?") == ["Safety goal", "안전 목표", "등급"]
+        sg = AS.knowledge(repo, "Safety goal이 뭐고 등급이 뭐야?")["info"][0]
+        assert sg["type"] == "TBL" and "SG-01" in sg["text"] and "ASIL" in sg["text"] and "200 ms" in sg["text"]
+        assert "SG-01" in AS.local(repo, cfg, "안전 목표 알려줘", {})["reply"]
         ctx = AS.build_context(repo, cfg, q, {})
         assert "문서의 일반 정보" in ctx and "볼램프" in ctx and "장별 분포" in ctx and "관련 있어 보이는 요구사항" in ctx
         out = AS.local(repo, cfg, q, {})
@@ -1738,6 +1769,7 @@ if __name__ == "__main__":
     test_traceability_matrix()
     test_pam40_improvements()
     test_units_gate_validation_state()
+    test_sys3_block_diagram()
     test_assistant_uses_document_knowledge()
     test_compliance_from_history()
     test_reuse_bulk_release()

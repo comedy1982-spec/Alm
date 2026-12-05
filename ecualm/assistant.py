@@ -87,26 +87,35 @@ def _item_line(it: dict) -> str:
 def search(repo: Repo, q: str, limit: int = 10, types: set | None = None) -> list[dict]:
     """Requirements closest to a question. Question words and filler ("요구사항", "알려줘") are ignored and a rare
     topic word counts more than one nearly every requirement contains."""
-    ts = [t.lower() for t in terms(q)]
-    qb = bigrams(" ".join(ts)) if ts else bigrams(q)
+    alts = _alts(terms(q))
+    ts = list(alts)
+    qb = bigrams(" ".join(sorted(set().union(*alts.values())))) if ts else bigrams(q)
     if not qb:
         return []
     pool = [it for it in repo.items() if it["type"] not in ("HDG", "INFO", "TBL", "FIG") and not (types and it["type"] not in types)]
     hays = [(it, (it["text"] + " " + it["title"] + " " + it["id"] + " " + str(it["attrs"].get("native_id", ""))).lower()) for it in pool]
     n = max(1, len(hays))
-    idf = {t: math.log(1 + n / (1 + sum(1 for _, h in hays if t in h))) for t in ts}
+    has = lambda t, h: any(a in h for a in alts[t])
+    idf = {t: math.log(1 + n / (1 + sum(1 for _, h in hays if has(t, h)))) for t in ts}
     tot = sum(idf.values()) or 1.0
     scored = []
     for it, hay in hays:
         s = len(qb & bigrams(hay)) / (len(qb) or 1) * 0.6
-        s += 0.6 * sum(idf[t] for t in ts if t in hay) / tot
+        s += 0.6 * sum(idf[t] for t in ts if has(t, hay)) / tot
         if s > 0.18:
             scored.append((s, it))
     scored.sort(key=lambda x: -x[0])
     return [it for _, it in scored[:limit]]
 
 
-_STOP = {"뭐야", "뭐지", "뭔가", "무엇", "무엇인가", "뭐", "설명", "설명해줘", "설명해", "알려줘", "알려", "대해", "대해서", "관련", "관련된", "어떤",
+# the same notion in the two languages documents and questions mix: a hit on one side also searches the other
+GLOSSARY = [("safety goal", "안전 목표"), ("safe state", "안전 상태"), ("functional safety", "기능 안전"), ("hazard", "위험원"),
+            ("fault", "고장"), ("diagnos", "진단"), ("cybersecurity", "사이버 보안"), ("security", "보안"), ("timeout", "타임아웃"),
+            ("torque", "토크"), ("voltage", "전압"), ("current", "전류"), ("temperature", "온도"), ("wake", "웨이크"), ("sleep", "슬립"),
+            ("calibration", "캘리브레이션"), ("bootloader", "부트로더"), ("watchdog", "와치독"), ("interface", "인터페이스"),
+            ("architecture", "아키텍처"), ("verification", "검증"), ("validation", "밸리데이션"), ("quiescent current", "암전류"),
+            ("grade", "등급"), ("level", "등급"), ("asil", "등급")]
+_STOP = {"뭐고", "뭐야", "뭐지", "뭔가", "무엇", "무엇인가", "뭐", "설명", "설명해줘", "설명해", "알려줘", "알려", "대해", "대해서", "관련", "관련된", "어떤",
          "어떻게", "있어", "있나", "해줘", "좀", "그리고", "이건", "그게", "what", "is", "the", "about", "explain", "요구사항", "요구사항들", "항목", "아이템", "목록", "전부", "모두", "찾아줘", "보여줘"}
 _JOSA = ("이란", "에서", "으로", "에게", "은", "는", "이", "가", "을", "를", "의", "에", "란", "로", "과", "와", "도")
 _OVERVIEW = re.compile(r"목적|범위|개요|소개|배경|정의|용어|약어|overview|scope|purpose|introduction|glossary|definition", re.I)
@@ -115,8 +124,15 @@ EXPLAIN = re.compile(r"뭐야|뭐지|뭔가|무엇|이란|란\s|설명|개요|�
 
 def terms(q: str) -> list[str]:
     """Topic words of a question: tokens without particles and question words ("eLSD 어플리케이션은 뭐야" -> eLSD, 어플리케이션)."""
-    out = []
-    for w in re.findall(r"[A-Za-z0-9가-힣._-]{2,}", q):
+    out, ql, rest = [], q.lower(), q
+    for en, ko in GLOSSARY:            # phrases first ("Safety goal" is one topic, and also "안전 목표")
+        if " " in en and en in ql:
+            out += [x for x in (q[ql.index(en):ql.index(en) + len(en)], ko) if x not in out]
+            rest = re.sub(re.escape(en), " ", rest, flags=re.I)
+        elif " " in ko and ko in q:
+            out += [x for x in (ko, en) if x not in out]
+            rest = rest.replace(ko, " ")
+    for w in re.findall(r"[A-Za-z0-9가-힣._-]{2,}", rest):
         if w.lower() in _STOP:
             continue
         if re.search(r"[가-힣]$", w):
@@ -129,44 +145,66 @@ def terms(q: str) -> list[str]:
     return out[:8]
 
 
+def _alts(ts: list[str]) -> dict:
+    """term -> the spellings that count as a hit for it (itself and its glossary counterpart)."""
+    out = {}
+    for t in ts:
+        tl = t.lower()
+        out[tl] = {tl} | {ko for en, ko in GLOSSARY if en == tl} | {en for en, ko in GLOSSARY if ko == tl and " " not in en}
+    return out
+
+
 def knowledge(repo: Repo, q: str, limit: int = 8) -> dict:
     """What the documents say about the topic besides single requirements: descriptive paragraphs (purpose, scope,
     system overview, definitions, figure captions) and how many requirements of each chapter mention the topic."""
-    ts = [t.lower() for t in terms(q)]
+    alts = _alts(terms(q))
+    ts = list(alts)
+    has = lambda t, low: any(a in low for a in alts[t])
     qb = bigrams(" ".join(ts) or q)
     items = [i for i in repo.items() if i["status"] != "deleted"]
     reqs = [i for i in items if i["type"] not in ("HDG", "INFO", "TBL", "FIG")]
     n = max(1, len(reqs))
     # a word nearly every requirement contains (the product name) says little about a single requirement
-    df = {t: sum(1 for i in reqs if t in i["text"].lower()) for t in ts}
+    df = {t: sum(1 for i in reqs if has(t, i["text"].lower())) for t in ts}
     w = {t: (0.3 if df[t] > 0.4 * n else 1.0) for t in ts}
     scored = []
     for i in items:
         if i["type"] not in ("INFO", "FIG", "TBL"):
             continue
         text = (i["attrs"].get("caption") or i["title"] or "") if i["type"] != "INFO" else i["text"]
+        cap = text.lower() if i["type"] != "INFO" else ""
+        if i["type"] == "TBL":                               # a table is found by what its cells say, not only by its caption
+            text = (text + " — " + i["text"]) if text else i["text"]
         text = re.sub(r"\s+", " ", text or "").strip()
         if len(text) < 12 and i["type"] == "INFO":          # headings repeated as plain lines, page furniture
             continue
         low = text.lower()
-        hit = [t for t in ts if t in low]
+        hit = [t for t in ts if has(t, low)]
         if not hit and not (qb and len(qb & bigrams(text)) / len(qb) > 0.5):
             continue
-        s = sum(1.0 for t in hit) + min(len(text), 400) / 800
+        s = sum(w[t] for t in hit) * 1.5 + min(len(text), 400) / 800
+        s += (2.0 if i["type"] == "TBL" and len(ts) > 1 else 0.0) * sum(w[t] for t in ts if cap and has(t, cap))      # the table or figure is *about* the topic
+        if i["type"] == "TBL" and len(hit) >= 2:
+            s += 1.0                                         # a table whose columns are the things asked about
         if _OVERVIEW.search(i["section"] or ""):
             s += 1.5
         if re.search(r"(이다|한다|된다|있다|시킨다|따른다)\.?$", text) and "해야 한다" not in text:
             s += 0.5                                         # a describing sentence rather than a requirement
+        if i["type"] == "INFO" and any(re.match(re.escape(x) + r"\s?(는|은|란|이란|:|—|-|=)", low) for t in hit for x in alts[t]) or (
+                i["type"] == "INFO" and len(text) < 80 and re.search(r"(이다|말한다|뜻한다)\.?$", text) and any(low.startswith(x) for t in hit for x in alts[t])):
+            s += 2.0                                         # "X 는 … 이다": the sentence that defines the topic
         if i["type"] != "INFO":
             s -= 0.3
-        scored.append((s, i["ord"], {"id": i["id"], "type": i["type"], "doc": i["doc"], "section": i["section"], "text": text[:700]}))
+        if i["type"] == "TBL" and not any(has(t, cap) for t in ts):
+            s -= min(len(text), 400) / 800 + 0.7             # the topic is only mentioned somewhere in the cells
+        scored.append((s, i["ord"], {"id": i["id"], "type": i["type"], "doc": i["doc"], "section": i["section"], "text": text[:1200 if i["type"] == "TBL" else 700]}))
     scored.sort(key=lambda x: (-x[0], x[1]))
     info = [x[2] for x in scored[:limit]]
     chapters: Counter = Counter()
     strong = [t for t in ts if w[t] == 1.0] or ts
     for i in reqs:
         low = i["text"].lower()
-        if any(t in low for t in strong):
+        if any(has(t, low) for t in strong):
             chapters[(i["section"] or "—").split(" > ")[0]] += 1
     return {"terms": terms(q), "common": [t for t in terms(q) if w.get(t.lower()) == 0.3], "info": info,
             "chapters": chapters.most_common(12), "requirements": sum(chapters.values()), "total": len(reqs)}
@@ -522,7 +560,7 @@ def local(repo: Repo, cfg: dict, q: str, ctx: dict) -> dict:
     K = knowledge(repo, q, 5)
     if K["info"] and (EXPLAIN.search(q) or not hits):
         parts = ["**문서에서 찾은 설명** (요구사항이 아닌 일반 정보 문단)"]
-        parts += [f"- {x['text'][:400]}{'…' if len(x['text']) > 400 else ''}  \n  _{x['id']}{' · ' + x['section'] if x['section'] else ''}_" for x in K["info"]]
+        parts += [f"- {x['text'][:700 if x['type'] == 'TBL' else 400]}{'…' if len(x['text']) > (700 if x['type'] == 'TBL' else 400) else ''}  \n  _{x['id']}{' · ' + x['section'] if x['section'] else ''}_" for x in K["info"]]
         if K["chapters"]:
             parts.append(f"\n**{', '.join(K['terms'])} 관련 요구사항 {K['requirements']}건** — 장별")
             parts += [f"- {name}: {cnt}건" for name, cnt in K["chapters"][:8]]
@@ -532,7 +570,9 @@ def local(repo: Repo, cfg: dict, q: str, ctx: dict) -> dict:
         parts.append("\n(로컬 모드: 문서 내용만 모아 보여 줍니다. AI 공급자를 연결하면 이 내용을 종합해 설명하고 일반 지식을 구분해 덧붙입니다.)")
         return _out("\n".join(parts), [{"type": "open", "id": h["id"], "label": f"{h['id']} 열기"} for h in hits[:3]])
     if hits:
-        return _out("**관련 아이템**\n" + "\n".join("- " + _item_line(h) for h in hits)
+        more = ("\n\n**문서의 관련 설명·표**\n" + "\n".join(
+            f"- {x['text'][:500]}{'…' if len(x['text']) > 500 else ''}  \n  _{x['id']}{' · ' + x['section'] if x['section'] else ''}_" for x in K["info"][:3])) if K["info"] else ""
+        return _out("**관련 아이템**\n" + "\n".join("- " + _item_line(h) for h in hits) + more
                     + "\n\n(로컬 모드: 검색 결과입니다. 자연어 분석·문장 개선은 AI 공급자를 연결하면 사용할 수 있습니다.)",
                     [{"type": "open", "id": h["id"], "label": f"{h['id']} 열기"} for h in hits[:3]])
     return _out("관련 아이템을 찾지 못했습니다. `도움말` 을 입력하면 사용할 수 있는 명령을 볼 수 있습니다.")

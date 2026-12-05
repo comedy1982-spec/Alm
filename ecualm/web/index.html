@@ -1126,6 +1126,19 @@ async function stageDoc(st,its){
     else if(sec.kind==='trace') html+=`<div class="tblwrap"><table class="g"><tr><td>ID</td><td>상위 (Upstream)</td><td>하위 (Downstream)</td></tr>${sec.rows.map(r=>`<tr><td class="id" data-open="${esc(r.id)}" style="cursor:pointer">${esc(r.id)}</td><td>${r.up.map(esc).join('<br>')||'<span class="chip err">없음</span>'}</td><td>${r.down.map(esc).join('<br>')||'—'}</td></tr>`).join('')}</table></div>`;
   }
   body.innerHTML=html+'</div>';
+  CV.inDoc=false;
+  const DM=st.canvas?canvasModel(st):null;
+  if(DM&&DM.nodes.length&&docMode==='pam'){      // the architecture document carries its block diagram: movable, and every block opens what it is linked to
+    const ro=!!STATIC||!atLeast('engineer'), h2=body.querySelector('h2'), box=document.createElement('div'); box.id='docDiagram';
+    box.innerHTML=`<h2 id="sec-diagram">블록도 <span class="chip">블록 ${DM.nodes.length}</span> <span class="chip">인터페이스 ${DM.edges.length}</span>${DM.edges.some(e=>e.attrs.assumed)?' <span class="chip warn" title="전개할 때 기본 구성으로 그린 인터페이스입니다. 검토해 고치거나 지우세요.">가정 인터페이스 '+DM.edges.filter(e=>e.attrs.assumed).length+' — 검토 필요</span>':''}</h2>
+      <div class="muted" style="font-size:12.5px;margin-bottom:6px">${ro?'':'블록을 끌어 옮기면 위치가 저장됩니다. '}블록이나 선을 누르면 연결된 인터페이스, 할당된 요구사항, 검증 TC 가 오른쪽에 나오고 ID 를 누르면 그 항목이 열립니다.</div>
+      <div style="margin:0 0 8px"><div class="legend" aria-label="신호 분류 범례">${Object.entries(S.signal_classes||{}).map(([k,n])=>`<span><svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" class="edge ${k}" style="stroke:var(--sc-${k})" ${SC_DASH[k]?`stroke-dasharray="${SC_DASH[k]}"`:''}/></svg>${esc(n)}</span>`).join('')}</div></div>
+      <div class="cvgrid" style="grid-template-columns:1fr"><div class="cv" id="cv" style="height:auto;max-height:640px;min-height:300px"><div class="cvst" id="cvst"><svg id="cvsvg" aria-hidden="true"></svg>${DM.nodes.map(n=>nodeHTML(n,DM.pos[n.id],ro)).join('')}</div></div><aside class="insp" id="insp" aria-live="polite" style="max-height:340px;overflow:auto"></aside></div>`;
+    (h2?h2.parentNode:body).insertBefore(box,h2||null);
+    toc.unshift([0,'sec-diagram','블록도']);
+    CV.model=DM; CV.st=st; CV.inDoc=true; if(CV.sel&&!S.byId[CV.sel.id]) CV.sel=null;
+    growStage(); drawEdges(); bindCanvas(ro); renderInsp(); docInspExtra();
+  }
   $('#left').innerHTML=`<h4>${esc(st.aspice)} 문서 구조</h4><div class="toc">${toc.map(([l,id,t])=>`<a href="#${id}" style="padding-left:${l*12+6}px">${esc(t)}</a>`).join('')}</div><h4>원천</h4><div class="muted" style="font-size:12px;padding:0 6px">${sd.docs.map(d=>`${esc(d)}${!STATIC&&(S.imports||[]).some(i=>i.doc===d)?` <a href="#" data-src="${esc(d)}" style="white-space:nowrap">원문 대조</a>`:''}${!STATIC&&(S.imports||[]).some(i=>i.doc===d&&isReqif(i.summary?.file||i.path))?` <a href="#" data-rq style="white-space:nowrap">ReqIF 회신</a>`:''}`).join('<br>')||'전개로 생성됨'}</div>`;
   $('#left').querySelectorAll('[data-src]').forEach(a=>a.onclick=e=>{e.preventDefault();openSource(a.dataset.src);});
   $('#left').querySelectorAll('[data-rq]').forEach(a=>a.onclick=e=>{e.preventDefault();reqifDlg(st);});
@@ -1416,7 +1429,7 @@ async function stageDyn(st){
   body.querySelectorAll('[data-dyd]').forEach(b=>b.onclick=async()=>{ if(!confirm(`${b.dataset.dyd} 시나리오를 삭제할까요?`)) return; await api('/api/dynamic/delete',{id:b.dataset.dyd}); stageDyn(st); });
 }
 function stageCanvas(st){
-  const M=canvasModel(st), body=$('#stageBody'), ro=!!STATIC;
+  const M=canvasModel(st), body=$('#stageBody'), ro=!!STATIC; CV.inDoc=false;
   CV.model=M; CV.st=st; if(CV.sel&&!S.byId[CV.sel.id]) CV.sel=null;
   const legend=`<div class="legend" aria-label="신호 분류 범례">${Object.entries(S.signal_classes||{}).map(([k,n])=>`<span><svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" class="edge ${k}" style="stroke:var(--sc-${k})" ${SC_DASH[k]?`stroke-dasharray="${SC_DASH[k]}"`:''}/></svg>${esc(n)}</span>`).join('')}</div>`;
   body.innerHTML=`<div class="cvtool">${ro?'':`<button class="btn" id="cvAdd">+ 블록</button><a class="btn" href="/api/arch/${st.id}" title="블록도를 JSON(diagram-as-code)으로 저장해 Git 에 커밋">JSON 내보내기</a><label class="btn" style="cursor:pointer">JSON 가져오기<input type="file" id="cvImp" accept=".json,application/json" hidden></label>${st.id==='HWE2'?'<button class="btn" id="cvSample">샘플 HW 아키텍처</button>':''}`}
@@ -1512,7 +1525,14 @@ function startWire(id,el){
   window.addEventListener('pointermove',mv); window.addEventListener('pointerup',up);
 }
 function selectNode(id){CV.sel={kind:'node',id};refreshSel();broadcastCtx();}
-function refreshSel(){drawEdges();renderInsp();}
+function refreshSel(){drawEdges();renderInsp();docInspExtra();}
+function docInspExtra(){      // in the live document: jump from the selected block to its entry in the text
+  const el=$('#insp'), sel=CV.sel; if(!CV.inDoc||!el||!sel||!S.byId[sel.id]) return;
+  const target=[...document.querySelectorAll('#stageBody [data-open]')].find(e=>e.dataset.open===sel.id&&!e.closest('#docDiagram'));
+  if(!target) return;
+  el.insertAdjacentHTML('afterbegin','<button type="button" class="btn sm" id="inspGo" style="margin-bottom:8px">문서에서 이 항목으로 이동 ↓</button>');
+  $('#inspGo').onclick=()=>{ target.scrollIntoView({behavior:'smooth',block:'center'}); target.classList.add('flash'); setTimeout(()=>target.classList.remove('flash'),1600); };
+}
 function openIfDialog(from,to){
   const a=S.byId[from],b=S.byId[to]; if(!a||!b) return;
   $('#ifDesc').textContent=`${a.id} ${a.title}  →  ${b.id} ${b.title}`; $('#ifName').value=''; $('#ifSig').value='';

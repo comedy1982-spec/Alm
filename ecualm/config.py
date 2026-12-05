@@ -130,6 +130,23 @@ DEFAULT_CONFIG: dict = {
         "MECH": ["기구부 및 커넥터"],
         "GEN":  ["제어기 MCU"],
     },
+    # Default block diagram of those elements: where each is placed (column, row) and the interfaces drawn between
+    # them when both ends exist (derive SYS2 → SYS3). Drafts to review; set your own in alm.json ("sys3_diagram").
+    "sys3_diagram": {
+        "layout": {"전원 회로 (PMIC)": [0, 0], "통신 트랜시버": [0, 1], "제어기 MCU": [1, 1], "구동 드라이버": [2, 1],
+                   "하드웨어 안전 차단 경로 (Shut-off Path)": [2, 0], "액추에이터 및 센서": [3, 1], "PCB 및 하우징": [0, 2],
+                   "기구부 및 커넥터": [3, 2]},
+        "interfaces": [
+            ["전원 회로 (PMIC)", "제어기 MCU", "power", "MCU 전원", ["5V", "3.3V", "리셋"]],
+            ["전원 회로 (PMIC)", "구동 드라이버", "power", "드라이버 전원", ["배터리 전압"]],
+            ["통신 트랜시버", "제어기 MCU", "can", "차량 통신", ["CAN-FD Rx/Tx"]],
+            ["제어기 MCU", "구동 드라이버", "pwm", "구동 지령", ["PWM", "게이트 인에이블"]],
+            ["구동 드라이버", "액추에이터 및 센서", "mech", "모터 상 출력", ["U", "V", "W"]],
+            ["액추에이터 및 센서", "제어기 MCU", "analog", "위치·전류·온도 피드백", ["위치", "상전류", "온도"]],
+            ["제어기 MCU", "하드웨어 안전 차단 경로 (Shut-off Path)", "digital", "차단 지령·와치독", ["차단 요청", "와치독"]],
+            ["하드웨어 안전 차단 경로 (Shut-off Path)", "구동 드라이버", "digital", "게이트 차단", ["게이트 차단"]],
+        ],
+    },
     # Releases a requirement can be assigned to (SYS.2 / SWE.1 / HWE.1: prioritise per release)
     "releases": ["A-Sample", "B-Sample", "C-Sample", "SOP"],
     # What must hold before an item may be set to "approved" (CL2: review and approval criteria).

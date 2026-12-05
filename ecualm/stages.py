@@ -416,8 +416,48 @@ def derive(repo: Repo, cfg: dict, src_stage: str, dst_stage: str, ids: list[str]
         else:
             raise ValueError(f"{src_stage} → {dst_stage} 전개 규칙이 없습니다")
 
+    out = {"from": src_stage, "to": dst_stage, "sources": len(srcs), "created": created, "links": len(linked), "skipped": skipped}
+    if (src_stage, dst_stage) == ("SYS2", "SYS3"):
+        out["diagram"] = sys3_diagram(repo, cfg, user)
     repo.commit()
-    return {"from": src_stage, "to": dst_stage, "sources": len(srcs), "created": created, "links": len(linked), "skipped": skipped}
+    return out
+
+
+def sys3_diagram(repo: Repo, cfg: dict, user: str = "derive") -> dict:
+    """Turn the allocated system elements into a block diagram: place the elements that have no position yet and draw
+    the default interfaces between elements that both exist and are not connected yet. The interfaces are drafts
+    marked as assumed — a starting point to review, not a design decision."""
+    from . import arch
+    d = cfg.get("sys3_diagram") or {}
+    blocks = {i["title"]: i for i in repo.items(type_="SYS3") if i["status"] != "deleted"}
+    placed = 0
+    pos = {}
+    free = 0
+    for name, it in blocks.items():
+        if it["attrs"].get("canvas_layout"):
+            continue
+        cell = (d.get("layout") or {}).get(name)
+        if not cell:
+            cell, free = [free % 4, 3 + free // 4], free + 1
+        pos[it["id"]] = {"x": 40 + int(cell[0]) * 280, "y": 40 + int(cell[1]) * 180}
+        placed += 1
+    if pos:
+        arch.set_layout(repo, pos)
+    have = {frozenset((i["attrs"].get("from"), i["attrs"].get("to"))) for i in repo.items(type_="IF")
+            if i["status"] != "deleted" and i["attrs"].get("canvas") == "SYS3"}
+    made = []
+    for row in d.get("interfaces") or []:
+        a, b, cls, name = row[0], row[1], row[2], row[3]
+        if a not in blocks or b not in blocks or frozenset((blocks[a]["id"], blocks[b]["id"])) in have:
+            continue
+        if cls not in cfg.get("signal_classes", {}):
+            continue
+        it = arch.create_interface(repo, cfg, "SYS3", blocks[a]["id"], blocks[b]["id"], name, cls, list(row[4]) if len(row) > 4 else [], user=user)
+        at = dict(it["attrs"]); at["assumed"] = True
+        repo.update(it["id"], {"attrs": at}, bump_version=False)
+        have.add(frozenset((blocks[a]["id"], blocks[b]["id"])))
+        made.append(it["id"])
+    return {"placed": placed, "interfaces": made}
 
 
 def _hw_relevant(an: Analyzer, cfg: dict, s: dict, dom: str) -> bool:
