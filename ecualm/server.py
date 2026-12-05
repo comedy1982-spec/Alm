@@ -469,6 +469,10 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                         g = gate.settings(self.cfg)
                         return self._send(200, {"settings": g, "labels": gate.RULES,
                                                 "blockers": gate.check(repo, self.cfg, qs.get("id", [""])[0]) if qs.get("id") else []})
+                if path == "/api/decisions":
+                    qs = urllib.parse.parse_qs(p.query)
+                    with LOCK:
+                        return self._send(200, dynamic.decisions(repo, self.cfg, qs.get("canvas", [""])[0]))
                 if path == "/api/dynamic":
                     qs = urllib.parse.parse_qs(p.query)
                     with LOCK:
@@ -767,6 +771,10 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                         return self._send(200, {"reviewed": n})
                     if path == "/api/dynamic":
                         return self._send(200, dynamic.save(repo, cfg, b, user or "local"))
+                    if path == "/api/decisions":
+                        return self._send(200, dynamic.save_decision(repo, cfg, b, user or "local"))
+                    if path == "/api/decisions/delete":
+                        return self._send(200, {"deleted": dynamic.delete_decision(repo, b["id"])})
                     if path == "/api/dynamic/delete":
                         return self._send(200, {"deleted": dynamic.delete(repo, b["id"])})
                     if path == "/api/link/clear-suspect":

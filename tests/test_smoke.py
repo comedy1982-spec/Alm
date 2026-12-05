@@ -1073,8 +1073,11 @@ def test_units_gate_validation_state():
 
 
 def test_sys3_block_diagram():
-    """SYS.2 -> SYS.3 gives a block diagram: placed elements and assumed default interfaces, once."""
+    """SYS.2 -> SYS.3 gives a layered architecture: external / HW / SW elements, allocation by content, document
+    tables carried over, default interfaces, a sequence skeleton — once."""
     from ecualm.stages import derive, sys3_diagram
+    from ecualm import arch, dynamic
+    import xml.etree.ElementTree as ET
     with tempfile.TemporaryDirectory() as td:
         root = Path(td); write_default_config(root); cfg = load_config(root); repo = Repo(root)
         import_document(repo, cfg, SAMPLES / "CRS_eLSD_ECU_rev1.0.docx", doc="CRS", rev="1.0", mode="crs")
@@ -1082,25 +1085,43 @@ def test_sys3_block_diagram():
         r = derive(repo, cfg, "SYS2", "SYS3")
         blocks = {i["title"]: i for i in repo.items(type_="SYS3")}
         ifs = repo.items(type_="IF")
-        assert r["diagram"]["placed"] == len(blocks) >= 5 and len(r["diagram"]["interfaces"]) + len(r["tables"]["interfaces"]) == len(ifs) >= 6
-        # tables of the customer document are carried into SYS.3: connector pins, states, part constraints, safety mechanisms
-        from ecualm import dynamic
+        sys2 = [i for i in repo.items(type_="SYS2")]
+        # ---- layers and allocation by what the requirement says
+        lay = {t: b["attrs"]["layer"] for t, b in blocks.items()}
+        assert lay["차량 전원 (배터리·IGN)"] == lay["차량 네트워크 (CAN)"] == lay["액추에이터 및 센서"] == "ext"
+        assert lay["제어기 MCU"] == lay["구동 드라이버"] == lay["기구부 및 커넥터"] == "hw"
+        assert lay["토크·위치 제어 SW"] == lay["기능 안전 감시 SW"] == lay["BSW / MCAL"] == "sw"
+        alloc = lambda t: {l["dst"] for l in repo.links(blocks[t]["id"]) if l["src"] == blocks[t]["id"] and l["role"] == "satisfies"}
+        every = set().union(*(alloc(t) for t in blocks))
+        assert {i["id"] for i in sys2} <= every                                   # nothing is left unallocated
+        assert len(alloc("제어기 MCU")) < len(sys2) / 4 and len(alloc("토크·위치 제어 SW")) > 20     # no more "everything on the MCU"
+        assert not alloc("차량 전원 (배터리·IGN)") and not alloc("차량 네트워크 (CAN)")
+        oc = next(i["id"] for i in sys2 if "60A" in i["text"] and "비교기" in i["text"])
+        assert oc in alloc("하드웨어 안전 차단 경로 (Shut-off Path)") and oc in alloc("구동 드라이버")
+        nvm = next(i["id"] for i in sys2 if "NvM WriteAll" in i["text"])
+        assert nvm in alloc("모드·전원 관리 SW") and nvm not in alloc("구동 드라이버")
+        E = r["elements"]
+        assert E["role"] >= 10 and E["asil"] >= 8 and E["timing"] >= 5
+        assert blocks["토크·위치 제어 SW"]["text"].startswith("요구 토크를") and blocks["토크·위치 제어 SW"]["attrs"]["asil"] in ("C", "D")
+        tm = blocks["하드웨어 안전 차단 경로 (Shut-off Path)"]["attrs"]["timing"]
+        assert "10µs" in tm and "SYS2-" in tm and blocks["하드웨어 안전 차단 경로 (Shut-off Path)"]["attrs"]["timing_auto"]
+        assert all(b["attrs"].get("canvas_layout") for b in blocks.values()) and r["diagram"]["placed"] == len(blocks)
+        ys = lambda l: [b["attrs"]["canvas_layout"]["y"] for t, b in blocks.items() if lay[t] == l]
+        assert max(ys("ext")) < min(ys("hw")) and max(ys("hw")) < min(ys("sw"))      # the layers do not interleave
+        # ---- tables of the customer document: connector pins, states, part constraints, safety mechanisms
         Tb = r["tables"]
         assert set(Tb["tables"]) == {"connector", "states", "parts", "mechanisms", "voltage"} and Tb["pins"] == 20
         con = blocks["기구부 및 커넥터"]
-        assert con["id"] in Tb["elements"] and len(con["attrs"]["pins"]) == 20 and con["attrs"]["pins"][0]["signal"] == "KL30"
+        assert len(con["attrs"]["pins"]) == 20 and con["attrs"]["pins"][0]["signal"] == "KL30"
         assert "C1 (2핀), C2 (20핀)" in con["text"] and con["attrs"]["doc_refs"][0]["id"] == Tb["tables"]["connector"][0]
         doc_ifs = {i["title"]: i for i in ifs if i["attrs"].get("from_doc")}
         assert set(doc_ifs) == {"차량 전원", "CAN1 (Chassis)", "CAN2 (PT)", "모터 상 출력", "센서 전원", "TMR SPI", "홀 센서", "아날로그 센서 입력"}
         sup = doc_ifs["차량 전원"]
-        assert sup["attrs"]["from"] == con["id"] and sup["attrs"]["to"] == blocks["전원 회로 (PMIC)"]["id"] and sup["attrs"]["signal_class"] == "power"
+        assert sup["attrs"]["from"] == blocks["차량 전원 (배터리·IGN)"]["id"] and sup["attrs"]["to"] == blocks["전원 회로 (PMIC)"]["id"]
         assert sup["attrs"]["signals"][0] == "KL30 (C1-1, 12V, 40A 피크)" and not sup["attrs"].get("assumed") and sup["attrs"]["external"]
-        assert doc_ifs["모터 상 출력"]["attrs"]["to"] == con["id"] and doc_ifs["CAN2 (PT)"]["attrs"]["signal_class"] == "can"
+        assert doc_ifs["모터 상 출력"]["attrs"]["to"] == blocks["액추에이터 및 센서"]["id"] and doc_ifs["CAN2 (PT)"]["attrs"]["signal_class"] == "can"
+        assert doc_ifs["CAN1 (Chassis)"]["attrs"]["from"] == blocks["차량 네트워크 (CAN)"]["id"]
         assert not any("NC" in x for i in doc_ifs.values() for x in i["attrs"]["signals"])
-        sc = dynamic.scenarios(repo, cfg, "SYS3")["scenarios"]
-        assert len(sc) == 1 and sc[0]["kind"] == "state" and "표 29" in sc[0]["title"] and sc[0]["id"] in Tb["scenarios"]
-        assert "INIT -> STANDBY: 자기 진단·위치 기준점 확인 완료 [400 ms]" in sc[0]["script"]
-        assert "ACTIVE -> SAFE: 치명 고장 [FTTI 이내]" in sc[0]["script"] and "LIMITED -> SAFE: 치명 고장 [FTTI 이내]" in sc[0]["script"]
         mcu = blocks["제어기 MCU"]
         assert mcu["attrs"]["constraints"][0]["part"] == "MCU" and "Lockstep" in mcu["attrs"]["constraints"][0]["text"] and "부품 제약" in mcu["text"]
         so = blocks["하드웨어 안전 차단 경로 (Shut-off Path)"]["attrs"]["mechanisms"]
@@ -1108,29 +1129,70 @@ def test_sys3_block_diagram():
         assert any(m["name"] == "리턴 스프링" for m in blocks["액추에이터 및 센서"]["attrs"]["mechanisms"])
         assert Tb["constraints"] == 6 and Tb["mechanisms"] == 10
         assert any(x["id"] == Tb["tables"]["voltage"][0] for x in blocks["전원 회로 (PMIC)"]["attrs"]["doc_refs"])
-        assert all(b["attrs"].get("canvas_layout") for b in blocks.values())
-        assert len({(b["attrs"]["canvas_layout"]["x"], b["attrs"]["canvas_layout"]["y"]) for b in blocks.values()}) == len(blocks)
-        pwm = next(i for i in ifs if i["attrs"]["signal_class"] == "pwm")
-        assert pwm["attrs"]["assumed"] and pwm["attrs"]["canvas"] == "SYS3" and pwm["status"] == "draft"
-        assert pwm["attrs"]["from"] == blocks["제어기 MCU"]["id"] and pwm["attrs"]["to"] == blocks["구동 드라이버"]["id"]
-        assert {l["dst"] for l in repo.links(pwm["id"]) if l["role"] == "connects"} == {pwm["attrs"]["from"], pwm["attrs"]["to"]}
+        # ---- default interfaces: assumed drafts, in three categories
+        byid = {b["id"]: b for b in blocks.values()}
+        kind = lambda i: arch.if_kind(byid[i["attrs"]["from"]], byid[i["attrs"]["to"]])
+        dflt = {i["title"]: i for i in ifs if i["attrs"].get("assumed")}
+        assert len(dflt) == len(r["diagram"]["interfaces"]) >= 12 and len(dflt) + len(doc_ifs) == len(ifs)
+        assert kind(dflt["PWM·게이트 인에이블"]) == "hsi" and kind(dflt["전류 측정"]) == "hsi" and kind(dflt["검증된 목표값"]) == "sw"
+        assert kind(dflt["MCU 전원"]) == "hw" and all(kind(i) == "ext" for i in doc_ifs.values())
+        assert dflt["검증된 목표값"]["attrs"]["signal_class"] == "sw" and "차량 통신" not in dflt       # the no-SW fallbacks are not drawn
+        pwm = dflt["PWM·게이트 인에이블"]
+        assert pwm["attrs"]["from"] == blocks["BSW / MCAL"]["id"] and pwm["attrs"]["to"] == blocks["구동 드라이버"]["id"] and pwm["status"] == "draft"
+        # ---- dynamic view: the document's state table and a sequence skeleton with frames
+        sc = {x["kind"]: x for x in dynamic.scenarios(repo, cfg, "SYS3")["scenarios"]}
+        assert "표 29" in sc["state"]["title"] and "INIT -> STANDBY: 자기 진단·위치 기준점 확인 완료 [400 ms]" in sc["state"]["script"]
+        assert "ACTIVE -> SAFE: 치명 고장 [FTTI 이내]" in sc["state"]["script"] and "LIMITED -> SAFE: 치명 고장 [FTTI 이내]" in sc["state"]["script"]
+        seq = sc["sequence"]
+        assert seq["id"] == r["diagram"]["scenario"] and not seq["parsed"]["unknown"] and seq["reqs"]
+        assert [x["type"] for x in seq["parsed"]["rows"]].count("frame") == 2 and [x.get("kind") for x in seq["parsed"]["rows"] if x["type"] == "frame"] == ["loop", "alt"]
+        assert "budget" not in seq["parsed"]                                     # a skeleton: no figures are invented
+        # frames and the time budget of a filled-in sequence
+        P = dynamic.parse("A -> B: 요청 [10 ms 주기]\nloop 2.5 ms\nalt 정상\nB -> C: 출력\nelse 고장\nB -> B: 디바운스 [+10 ms 4주기]\n"
+                          "B -> C: 차단 [+100 µs]\nend\nend\nbudget FTTI 20 ms", [])
+        assert P["budget"] == {"label": "FTTI", "limit_ms": 20.0, "limit": "20 ms", "total_ms": 10.1, "margin_ms": 9.9,
+                               "parts": [{"step": 3, "ms": 10.0, "msg": "디바운스"}, {"step": 4, "ms": 0.1, "msg": "차단"}]}
+        assert P["steps"][2]["extra"] == "10 ms 4주기" and P["steps"][0].get("ms") is None and not P["notes"]
+        assert [x["depth"] for x in P["rows"] if x["type"] == "step"] == [0, 2, 2, 2]
+        over = dynamic.save(repo, cfg, {"canvas": "SYS3", "kind": "sequence", "title": "예산 초과", "script": "A -> B: x [+30 ms]\nbudget FTTI 20 ms"}, "kim")
+        assert over["parsed"]["budget"]["margin_ms"] == -10.0
+        assert any(f["rule"] == "dynamic_budget_exceeded" and f["item"] == over["id"] for f in dynamic.audit_findings(repo, cfg))
+        dynamic.delete(repo, over["id"])
+        # ---- design decisions: alternatives, the selected one, the rationale
+        assert any(f["rule"] == "no_design_decision" for f in dynamic.audit_findings(repo, cfg))
+        for bad in ({"alternatives": "* A: a"}, {"alternatives": "- A\n- B"}, {"alternatives": "* A\n* B"}, {"alternatives": "* A\n- B", "rationale": ""}):
+            try:
+                dynamic.save_decision(repo, cfg, dict({"canvas": "SYS3", "title": "t", "rationale": "r"}, **bad), "kim"); assert False
+            except ValueError:
+                pass
+        d = dynamic.save_decision(repo, cfg, {"canvas": "SYS3", "title": "안전 상태 달성 방식", "rationale": "단일 고장에서도 차단만으로 도달",
+                                              "alternatives": "- 능동 역구동: 모터로 해방\n* 리턴 스프링: 차단 시 개방", "reqs": oc}, "kim")
+        assert d["id"] == "ADR-001" and d["selected"] == ["리턴 스프링"] and d["alternatives"][0] == {"name": "능동 역구동", "desc": "모터로 해방", "selected": False}
+        d2 = dynamic.save_decision(repo, cfg, dict(d, rationale="수정"), "lee")
+        assert d2["id"] == d["id"] and d2["rationale"] == "수정" and len(dynamic.decisions(repo, cfg, "SYS3")["decisions"]) == 1
+        assert not any(f["rule"] == "no_design_decision" for f in dynamic.audit_findings(repo, cfg))
+        # ---- nothing is redrawn, moved back or duplicated
         moved = blocks["제어기 MCU"]["id"]
-        from ecualm import arch
         arch.set_layout(repo, {moved: {"x": 777, "y": 55}})
-        again = sys3_diagram(repo, cfg)                         # nothing is redrawn or moved back
-        assert again == {"placed": 0, "interfaces": []} and repo.get(moved)["attrs"]["canvas_layout"] == {"x": 777, "y": 55}
-        again2 = derive(repo, cfg, "SYS2", "SYS3")
-        assert again2["diagram"]["interfaces"] == [] and again2["tables"]["interfaces"] == [] and again2["tables"]["elements"] == []
-        assert again2["tables"]["scenarios"] == [] and again2["tables"]["constraints"] == 0 and again2["tables"]["mechanisms"] == 0
-        assert len(dynamic.scenarios(repo, cfg, "SYS3")["scenarios"]) == 1
-        # exports: a standalone SVG drawing and XMI 2.1 for Sparx Enterprise Architect
-        import xml.etree.ElementTree as ET
+        user_text = ops.edit_item(repo, cfg, blocks["PCB 및 하우징"]["id"], text="사람이 쓴 설명", user="kim", suspect=False, gate=False)
+        again = derive(repo, cfg, "SYS2", "SYS3")
+        assert again["diagram"] == {"placed": 0, "interfaces": []} and repo.get(moved)["attrs"]["canvas_layout"] == {"x": 777, "y": 55}
+        assert again["tables"]["interfaces"] == [] and again["tables"]["elements"] == [] and again["tables"]["scenarios"] == []
+        assert again["tables"]["constraints"] == 0 and again["tables"]["mechanisms"] == 0 and again["created"] == []
+        assert len(dynamic.scenarios(repo, cfg, "SYS3")["scenarios"]) == 2 and len(repo.items(type_="IF")) == len(ifs)
+        assert repo.get(blocks["PCB 및 하우징"]["id"])["text"] == "사람이 쓴 설명" and again["elements"]["role"] == 0
+        # external and SW elements do not become HW blocks
+        h2 = derive(repo, cfg, "SYS3", "HWE2")
+        hw_names = {i["title"] for i in repo.items(type_="HWE2")}
+        assert "구동 드라이버" in hw_names and not ({"차량 네트워크 (CAN)", "액추에이터 및 센서", "토크·위치 제어 SW", "BSW / MCAL"} & hw_names)
+        # ---- exports: a standalone SVG drawing and XMI 2.1 for Sparx Enterprise Architect
         svg = arch.export_svg(repo, cfg, "SYS3")
         t = ET.fromstring(svg)
         ns = "{http://www.w3.org/2000/svg}"
         gs = [g.get("data-id") for g in t.iter(ns + "g") if g.get("data-id")]
         assert set(gs) == set(b["id"] for b in blocks.values()) | {i["id"] for i in ifs}
-        assert "제어기 MCU" in svg and "(가정)" in svg and 'stroke-dasharray="2 4"' in svg and "<script" not in svg
+        assert "ECU 경계" in svg and "ECU 소프트웨어" in svg and "외부 환경" in svg and "<script" not in svg
+        assert f'{pwm["id"]}  PWM·게이트 인에이블 · HSI (HW-SW) · 가정' in svg and 'stroke-dasharray="2 4"' in svg
         x = arch.export_ea_xmi(repo, cfg, "SYS3")
         X = ET.fromstring(x)
         U, XM = "{http://schema.omg.org/spec/UML/2.1}", "{http://schema.omg.org/spec/XMI/2.1}"
@@ -1146,8 +1208,19 @@ def test_sys3_block_diagram():
         assert len(geo) == len(blocks) and "Left=777;Top=55;Right=997;Bottom=135;" in geo
         assert {e.get("subject") for e in ext.find("diagrams").iter("element")} == cid
         assert any(tg.get("name") == "ALM_ID" and tg.get("value") == moved for tg in ext.iter("tag"))
+        assert {p.get("stereotype") for p in ext.find("elements").iter("properties")} == {"external", "hardware", "software"}
         assert x == arch.export_ea_xmi(repo, cfg, "SYS3")          # stable IDs: importing again updates instead of duplicating
-        repo.con.close()
+        # ---- a project that configures no SW elements keeps the older domain-wide allocation and its default lines
+        r2 = Path(td) / "old"; r2.mkdir(); write_default_config(r2)
+        c2 = json.loads((r2 / "alm.json").read_text(encoding="utf-8")); c2["sys3_sw_elements"] = []
+        (r2 / "alm.json").write_text(json.dumps(c2, ensure_ascii=False), encoding="utf-8")
+        cfg2 = load_config(r2); repo2 = Repo(r2)
+        import_document(repo2, cfg2, SAMPLES / "CRS_eLSD_ECU_rev1.0.docx", doc="CRS", rev="1.0", mode="crs")
+        derive(repo2, cfg2, "SYS1", "SYS2"); o = derive(repo2, cfg2, "SYS2", "SYS3")
+        t2 = {i["title"] for i in repo2.items(type_="SYS3")}
+        assert "BSW / MCAL" not in t2 and "제어기 MCU" in t2 and "scenario" not in o["diagram"]
+        assert "구동 지령" in {i["title"] for i in repo2.items(type_="IF")}
+        repo.con.close(); repo2.con.close()
 
 
 def test_assistant_uses_document_knowledge():

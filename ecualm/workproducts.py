@@ -110,8 +110,9 @@ WORK_PRODUCTS = {
         _STATUS, _VER, _DOM, _SRC, _SEC]),
     "SYS3": ("시스템 아키텍처 (SAD)·HSI", "04-06 시스템 아키텍처, 13-51 일관성 증거", [
         _ID, C("title", "요소명", "core:title", req=True), C("text", "설명·역할", "core:text", "long", True),
+        C("layer", "계층", "attr:layer", "enum", False, options=["ext", "hw", "sw"], help_="ext = ECU 경계 밖, hw / sw = ECU 내부"),
         C("type", "유형", "core:type", edit=False), C("allocated", "할당 요구사항 (SYS.2)", "up:SYS2", "ids", True, False),
-        _ASIL | {"required": False},
+        _ASIL | {"required": False}, C("timing", "타이밍·제약", "attr:timing", "long", False),
         C("tests", "통합 TC (SYS.4)", "down:SYS4", "ids", True, False), _STATUS, _VER, _DOM]),
     "HWE1": ("HW 요구사항 명세 (HWRS)", "17-00 요구사항, 13-51 일관성 증거", [
         _ID, _req("HW 요구사항"), _ASIL, _VC, *_ANALYSIS, C("upstream", "상위 (SYS.2)", "up:SYS2", "ids", True, False),

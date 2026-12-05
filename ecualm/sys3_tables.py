@@ -23,7 +23,8 @@ from . import arch, dynamic, ops
 from .db import Repo
 
 ROLES = {"power": "전원 회로 (PMIC)", "comm": "통신 트랜시버", "driver": "구동 드라이버", "mcu": "제어기 MCU",
-         "actuator": "액추에이터 및 센서", "shutoff": "하드웨어 안전 차단 경로 (Shut-off Path)", "connector": "기구부 및 커넥터"}
+         "actuator": "액추에이터 및 센서", "shutoff": "하드웨어 안전 차단 경로 (Shut-off Path)", "connector": "기구부 및 커넥터",
+         "ext_power": "차량 전원 (배터리·IGN)", "ext_net": "차량 네트워크 (CAN)"}
 _H = {"connector": (r"핀|pin", r"신호|signal"), "states": (r"현재|current|from", r"다음|next|^to$"),
       "parts": (r"부품|part|component", r"요구사항|requirement"), "mechanisms": (r"안전 메커니즘|safety mechanism", r"고장|fault"),
       "voltage": (r"전압|voltage", r"기능|상태|function|state")}
@@ -62,28 +63,27 @@ def _cap(it: dict) -> str:
 
 
 def _group(sig: str, direction: str, elec: str) -> tuple | None:
-    """(key, element role, signal class, interface name, towards the connector?) for one pin."""
+    """(key, ECU-side element role, signal class, interface name, external side role, ECU side is the source?) for a pin."""
     s, d = sig.upper(), direction.upper()
     if not s or re.fullmatch(r"NC|N\.?C\.?|RESERVED|—|-", s):
         return None
     if re.search(r"VCC|_SUP|_PWR", s):
-        return ("sensor_supply", "power", "power", "센서 전원", True)
+        return ("sensor_supply", "power", "power", "센서 전원", "actuator", True)
     if re.match(r"(KL\s?30|KL\s?31|KL\s?15|GND|VBAT|BAT)", s):
-        return ("supply", "power", "power", "차량 전원", False)
+        return ("supply", "power", "power", "차량 전원", "ext_power", False)
     m = re.match(r"((?:CAN|LIN|FR|ETH)\s?\d*)", s)
     if m:
         label = re.search(r"\(([^)]+)\)", sig)
-        name = m.group(1) + (f" ({label.group(1)})" if label else "")
-        return ("bus:" + m.group(1), "comm", "can", name, False)
+        return ("bus:" + m.group(1), "comm", "can", m.group(1) + (f" ({label.group(1)})" if label else ""), "ext_net", False)
     if re.search(r"MOT_|PHASE|^(U|V|W)$", s):
-        return ("motor", "driver", "mech", "모터 상 출력", True)
+        return ("motor", "driver", "mech", "모터 상 출력", "actuator", True)
     if re.search(r"SPI|MISO|MOSI|_CS|_CLK", s):
-        return ("spi:" + s.split("_")[0], "mcu", "spi", s.split("_")[0] + " SPI", False)
+        return ("spi:" + s.split("_")[0], "mcu", "spi", s.split("_")[0] + " SPI", "actuator", False)
     if re.search(r"HALL|ENC", s):
-        return ("hall", "mcu", "digital", "홀 센서", False)
+        return ("hall", "mcu", "digital", "홀 센서", "actuator", False)
     if re.search(r"NTC|TEMP", s) or "아날로그" in elec or "analog" in elec.lower():
-        return ("analog", "mcu", "analog", "아날로그 센서 입력", False)
-    return ("out" if d == "OUT" else "in", "mcu", "digital", "기타 출력" if d == "OUT" else "기타 입력", d == "OUT")
+        return ("analog", "mcu", "analog", "아날로그 센서 입력", "actuator", False)
+    return None
 
 
 def _span(pin: str) -> int:
@@ -106,14 +106,17 @@ def apply(repo: Repo, cfg: dict, user: str = "derive") -> dict:
     blocks = {i["title"]: i for i in repo.items(type_="SYS3") if i["status"] != "deleted"}
     rep = {"tables": {k: [t["id"] for t in v] for k, v in T.items() if v}, "elements": [], "interfaces": [], "scenarios": [],
            "constraints": 0, "mechanisms": 0, "pins": 0}
-    if not blocks and not T["connector"]:
+    if not blocks:
         return rep
+
+    layers = cfg.get("sys3_elements") or {}
 
     def block(role: str, create: bool = False):
         name = roles[role]
         if name not in blocks and create:
+            lay = layers.get(name, {}).get("layer", "hw")
             it = ops.create_item(repo, cfg, "SYS3", name, domain="MECH" if role == "connector" else "GEN", title=name,
-                                 attrs={"element_kind": "system element"}, user=user)
+                                 attrs={"element_kind": "external" if lay == "ext" else "system element", "layer": lay}, user=user)
             blocks[name] = repo.get(it["id"])
             rep["elements"].append(it["id"])
         return blocks.get(name)
@@ -142,21 +145,20 @@ def apply(repo: Repo, cfg: dict, user: str = "derive") -> dict:
         for p in pins:
             per.setdefault(p["connector"] or "—", []).append(p)
         save(con, at, "외부 커넥터 " + ", ".join(f"{c} ({sum(_span(x['pin']) for x in v)}핀)" for c, v in per.items()) + f" — {_cap(tbl)}. 핀별 신호·방향·전기 특성은 핀 목록 참조.")
-        con = blocks[roles["connector"]]
+        # one external interface per signal group, between the vehicle-side element and the ECU element behind the pins
         groups: dict = {}
         for p in pins:
             k = _group(p["signal"], p["direction"], p["electrical"])
             if k:
-                groups.setdefault(k[:4] + (bool(k[4]),), []).append(p)
-        have = {(i["attrs"].get("from"), i["attrs"].get("to"), i["title"]) for i in repo.items(type_="IF")
+                groups.setdefault(k, []).append(p)
+        have = {(i["title"], (i["attrs"].get("from_doc") or {}).get("id")) for i in repo.items(type_="IF")
                 if i["status"] != "deleted" and i["attrs"].get("canvas") == "SYS3"}
-        for (key, role, cls, name, to_con), ps in groups.items():
+        for (key, role, cls, name, ext_role, ecu_src), ps in groups.items():
             el = block(role)
-            if not el or cls not in cfg.get("signal_classes", {}):
+            if not el or cls not in cfg.get("signal_classes", {}) or (name, tbl["id"]) in have:
                 continue
-            a, b = (el["id"], con["id"]) if to_con else (con["id"], el["id"])
-            if (a, b, name) in have or (b, a, name) in have:
-                continue
+            ext = block(ext_role, create=True)
+            a, b = (el["id"], ext["id"]) if ecu_src else (ext["id"], el["id"])
             sig = [f"{p['signal']} ({p['connector']}-{p['pin']}" + (f", {p['electrical']}" if p["electrical"] else "") + ")" for p in ps]
             it = arch.create_interface(repo, cfg, "SYS3", a, b, name, cls, sig, user=user)
             ia = dict(it["attrs"]); ia["from_doc"] = {"id": tbl["id"], "caption": _cap(tbl)}; ia["external"] = True

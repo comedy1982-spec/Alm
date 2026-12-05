@@ -13,7 +13,7 @@
   --spec:#3442A0; --verify:#1E7A50;
   --crs:#6B4BB5; --sys2:#0F6E7C; --swe1:#1F5FBF; --hsi:#8A5A00; --tc:#1E7A50; --arch:#7B3F9E; --hwe:#A8501E;
   --cvbg:#FBFCFD; --cvdot:#D5DCE5;
-  --sc-can:#2a78d6; --sc-pwm:#eb6834; --sc-analog:#1baf7a; --sc-power:#eda100; --sc-digital:#e87ba4; --sc-mech:#008300; --sc-spi:#6250d6;
+  --sc-can:#2a78d6; --sc-pwm:#eb6834; --sc-analog:#1baf7a; --sc-power:#eda100; --sc-digital:#e87ba4; --sc-mech:#008300; --sc-spi:#6250d6; --sc-sw:#7a8794;
   --w1:#2a78d6; --w2:#eb6834; --w3:#1baf7a;
   --mono:'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
   --sans:'IBM Plex Sans KR', system-ui, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
@@ -21,11 +21,11 @@
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
   --bg:#0F141A; --panel:#171E27; --ink:#E4E9F0; --muted:#97A3B3; --line:#2A3440; --soft:#212A35; --soft2:#1C242E;
   --accent:#6EA4F5; --accent-soft:#1F2D44; --ok:#5CC27A; --ok-soft:#183223; --warn:#E0A54A; --warn-soft:#3A2E17; --err:#F07A72; --err-soft:#3A1F1D;
-  --spec:#8E9AF0; --verify:#5CC27A; --crs:#A98BE8; --sys2:#5BB3CF; --swe1:#6EA4F5; --hsi:#D6A649; --tc:#62C28C; --arch:#C18EE0; --hwe:#E8935E; --cvbg:#131920; --cvdot:#2A3440; --sc-can:#3987e5; --sc-pwm:#d95926; --sc-analog:#199e70; --sc-power:#c98500; --sc-digital:#d55181; --sc-mech:#008300; --sc-spi:#9085e9; --w1:#3987e5; --w2:#d95926; --w3:#199e70; color-scheme:dark }}
+  --spec:#8E9AF0; --verify:#5CC27A; --crs:#A98BE8; --sys2:#5BB3CF; --swe1:#6EA4F5; --hsi:#D6A649; --tc:#62C28C; --arch:#C18EE0; --hwe:#E8935E; --cvbg:#131920; --cvdot:#2A3440; --sc-can:#3987e5; --sc-pwm:#d95926; --sc-analog:#199e70; --sc-power:#c98500; --sc-digital:#d55181; --sc-mech:#008300; --sc-spi:#9085e9; --sc-sw:#7a8794; --w1:#3987e5; --w2:#d95926; --w3:#199e70; color-scheme:dark }}
 :root[data-theme="dark"]{
   --bg:#0F141A; --panel:#171E27; --ink:#E4E9F0; --muted:#97A3B3; --line:#2A3440; --soft:#212A35; --soft2:#1C242E;
   --accent:#6EA4F5; --accent-soft:#1F2D44; --ok:#5CC27A; --ok-soft:#183223; --warn:#E0A54A; --warn-soft:#3A2E17; --err:#F07A72; --err-soft:#3A1F1D;
-  --spec:#8E9AF0; --verify:#5CC27A; --crs:#A98BE8; --sys2:#5BB3CF; --swe1:#6EA4F5; --hsi:#D6A649; --tc:#62C28C; --arch:#C18EE0; --hwe:#E8935E; --cvbg:#131920; --cvdot:#2A3440; --sc-can:#3987e5; --sc-pwm:#d95926; --sc-analog:#199e70; --sc-power:#c98500; --sc-digital:#d55181; --sc-mech:#008300; --sc-spi:#9085e9; --w1:#3987e5; --w2:#d95926; --w3:#199e70; color-scheme:dark }
+  --spec:#8E9AF0; --verify:#5CC27A; --crs:#A98BE8; --sys2:#5BB3CF; --swe1:#6EA4F5; --hsi:#D6A649; --tc:#62C28C; --arch:#C18EE0; --hwe:#E8935E; --cvbg:#131920; --cvdot:#2A3440; --sc-can:#3987e5; --sc-pwm:#d95926; --sc-analog:#199e70; --sc-power:#c98500; --sc-digital:#d55181; --sc-mech:#008300; --sc-spi:#9085e9; --sc-sw:#7a8794; --w1:#3987e5; --w2:#d95926; --w3:#199e70; color-scheme:dark }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 var(--sans)}
 button,select,input,textarea{font:inherit;color:inherit}
@@ -223,6 +223,20 @@ dialog input,dialog select{width:100%;border:1px solid var(--line);background:va
 .node .port:hover,.node .port:focus-visible{background:var(--accent)}
 .edge{fill:none;stroke-width:2;stroke-linecap:round}
 .edge.mech{stroke-width:3.5}
+.dfr{fill:none;stroke:var(--muted);stroke-width:1.2;stroke-dasharray:6 4}.dfr.alt{stroke:var(--accent)}
+.dft{fill:var(--muted)}.dft.alt{fill:var(--accent)}.dftx{fill:#fff;font-weight:700;font-size:11px}
+.dfl{stroke:var(--accent);stroke-width:1.2;stroke-dasharray:4 4}
+.dbud{margin-top:8px;font-size:12.5px;border-left:3px solid var(--ok);background:var(--ok-soft);padding:6px 10px;border-radius:0 6px 6px 0}.dbud.over{border-left-color:var(--err);background:var(--err-soft)}
+.dp.lay-ext{stroke:#7a8794}.dp.lay-hw{stroke:#2a78d6}.dp.lay-sw{stroke:#1baf7a}
+.adr{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px;background:var(--panel)}
+.adr .alt{border:1px solid var(--line);border-radius:8px;padding:8px 11px;margin:6px 0;font-size:13px;background:var(--soft)}
+.adr .alt.sel{border-color:var(--ok);background:var(--ok-soft)}
+.adr .why{font-size:13px;border-left:3px solid var(--accent);padding:6px 10px;margin-top:8px;background:var(--soft);border-radius:0 6px 6px 0}
+.band{stroke-width:1.5;rx:12px}.band.ext{fill:rgba(122,135,148,.10);stroke:rgba(122,135,148,.7)}.band.hw{fill:rgba(42,120,214,.07);stroke:rgba(42,120,214,.6)}.band.sw{fill:rgba(27,175,122,.08);stroke:rgba(27,175,122,.65)}
+.band.ecu{fill:none;stroke:var(--muted);stroke-dasharray:9 6;stroke-width:1.6}
+.bandl{font-size:12px;font-weight:700;fill:var(--muted)}
+.node.lay-ext{border-left-color:#7a8794;background:color-mix(in srgb,#7a8794 9%,var(--panel))}.node.lay-hw{border-left-color:#2a78d6}.node.lay-sw{border-left-color:#1baf7a;background:color-mix(in srgb,#1baf7a 6%,var(--panel))}
+.laytag{font-size:10.5px;font-weight:700;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--muted)}
 .edge.sel{stroke-width:3.5}.edge.mech.sel{stroke-width:5}
 .edge.flow{stroke-dasharray:8 5;animation:flow 1.1s linear infinite}
 @keyframes flow{to{stroke-dashoffset:-26}}
@@ -1089,7 +1103,7 @@ function viewStage(){
   const st=S.stageById[view.sid]; const c=S.stage_counts[st.id]; const its=stageItems(st.id);
   const prev=S.stages.filter(s=>s.next.includes(st.id)||(st.verifies&&s.id===st.verifies));
   const nexts=[...st.next, ...S.stages.filter(s=>s.verifies===st.id).map(s=>s.id)];
-  const tabs=[['doc','라이브 문서'],['table','표'],...(st.id==='SYS1'?[['cm','컴플라이언스']]:[]),...(st.canvas?[['canvas','블록도'],['dyn','동적 뷰']]:[]),...(st.id==='SWE3'||st.id==='SWE4'?[['units','유닛 검증']]:[]),['board','리뷰 보드'],['trace','추적'],['quality','품질']];
+  const tabs=[['doc','라이브 문서'],['table','표'],...(st.id==='SYS1'?[['cm','컴플라이언스']]:[]),...(st.canvas?[['canvas','블록도'],['dyn','동적 뷰'],['dec','설계 결정']]:[]),...(st.id==='SWE3'||st.id==='SWE4'?[['units','유닛 검증']]:[]),['board','리뷰 보드'],['trace','추적'],['quality','품질']];
   if(stageTab==='canvas'&&!st.canvas) stageTab='doc';
   if(stageTab==='cm'&&st.id!=='SYS1') stageTab='doc';
   $('#content').innerHTML=`<div class="bar"><div><h1>${esc(st.aspice)} ${esc(st.name)}</h1><div class="sub">${c.total}건 · 승인 ${c.status.approved||0} · 초안 ${c.status.draft||0}${c.suspect?` · <span style="color:var(--err)">Suspect ${c.suspect}</span>`:''}</div></div><span class="spacer"></span>
@@ -1104,7 +1118,7 @@ function viewStage(){
   if($('#dvOpen')) $('#dvOpen').onclick=()=>openDerive(st.id,nexts);
   if($('#ruOpen')) $('#ruOpen').onclick=openReuse;
   if($('#stSrc')) $('#stSrc').onclick=()=>{ const mine=[...new Set(S.items.filter(i=>st.types.includes(i.type)&&i.doc).map(i=>i.doc).filter(d=>(S.imports||[]).some(x=>x.doc===d)))]; mine.length===1?openSource(mine[0]):pickSource(); };
-  ({doc:stageDoc,table:stageTable,cm:stageCompliance,canvas:stageCanvas,dyn:stageDyn,units:stageUnits,board:stageBoard,trace:stageTrace,quality:stageQuality})[stageTab](st,its);
+  ({doc:stageDoc,table:stageTable,cm:stageCompliance,canvas:stageCanvas,dyn:stageDyn,dec:stageDec,units:stageUnits,board:stageBoard,trace:stageTrace,quality:stageQuality})[stageTab](st,its);
 }
 async function stageDoc(st,its){
   const body=$('#stageBody');
@@ -1133,12 +1147,13 @@ async function stageDoc(st,its){
     box.innerHTML=`<h2 id="sec-diagram">블록도 <span class="chip">블록 ${DM.nodes.length}</span> <span class="chip">인터페이스 ${DM.edges.length}</span>${DM.edges.some(e=>e.attrs.from_doc)?' <span class="chip">문서 표 기준 '+DM.edges.filter(e=>e.attrs.from_doc).length+'</span>':''}${DM.edges.some(e=>e.attrs.assumed)?' <span class="chip warn" title="전개할 때 기본 구성으로 그린 인터페이스입니다. 검토해 고치거나 지우세요.">가정 인터페이스 '+DM.edges.filter(e=>e.attrs.assumed).length+' — 검토 필요</span>':''}</h2>
       <div class="muted" style="font-size:12.5px;margin-bottom:6px">${ro?'':'블록을 끌어 옮기면 위치가 저장됩니다. '}블록이나 선을 누르면 연결된 인터페이스, 할당된 요구사항, 검증 TC 가 오른쪽에 나오고 ID 를 누르면 그 항목이 열립니다.</div>
       ${STATIC?'':`<div class="row" style="gap:8px;margin:0 0 8px"><span class="muted" style="font-size:12.5px">내보내기</span><a class="btn sm" href="/api/arch/${st.id}.svg" download title="블록도를 SVG 그림 파일로 저장 (브라우저, PowerPoint, Visio, draw.io 에서 열림)">SVG</a><a class="btn sm" href="/api/arch/${st.id}.xmi" download title="Sparx Enterprise Architect 로 가져올 XMI 2.1 파일 — EA 에서 Publish > Import Package from XMI">EA (XMI)</a></div>`}
-      <div style="margin:0 0 8px"><div class="legend" aria-label="신호 분류 범례">${Object.entries(S.signal_classes||{}).map(([k,n])=>`<span><svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" class="edge ${k}" style="stroke:var(--sc-${k})" ${SC_DASH[k]?`stroke-dasharray="${SC_DASH[k]}"`:''}/></svg>${esc(n)}</span>`).join('')}</div></div>
+      <div style="margin:0 0 8px"><div class="legend" aria-label="신호 분류 범례">${Object.entries(S.signal_classes||{}).map(([k,n])=>`<span><svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" class="edge ${k}" style="stroke:var(--sc-${k})" ${SC_DASH[k]?`stroke-dasharray="${SC_DASH[k]}"`:''}/></svg>${esc(n)}</span>`).join('')}<label class="row" style="gap:5px;font-size:12px;color:var(--muted);margin-left:8px"><input type="checkbox" id="cvNames" ${CV.names?'checked':''} style="width:auto;height:auto"> 선에 이름 표시</label></div></div>
       <div class="cvgrid" style="grid-template-columns:1fr"><div class="cv" id="cv" style="height:auto;max-height:640px;min-height:300px"><div class="cvst" id="cvst"><svg id="cvsvg" aria-hidden="true"></svg>${DM.nodes.map(n=>nodeHTML(n,DM.pos[n.id],ro)).join('')}</div></div><aside class="insp" id="insp" aria-live="polite" style="max-height:340px;overflow:auto"></aside></div>`;
     (h2?h2.parentNode:body).insertBefore(box,h2||null);
     toc.unshift([0,'sec-diagram','블록도']);
     CV.model=DM; CV.st=st; CV.inDoc=true; if(CV.sel&&!S.byId[CV.sel.id]) CV.sel=null;
     growStage(); drawEdges(); bindCanvas(ro); renderInsp(); docInspExtra();
+    if($('#cvNames')) $('#cvNames').onchange=e=>{CV.names=e.target.checked;drawEdges();};
   }
   $('#left').innerHTML=`<h4>${esc(st.aspice)} 문서 구조</h4><div class="toc">${toc.map(([l,id,t])=>`<a href="#${id}" style="padding-left:${l*12+6}px">${esc(t)}</a>`).join('')}</div><h4>원천</h4><div class="muted" style="font-size:12px;padding:0 6px">${sd.docs.map(d=>`${esc(d)}${!STATIC&&(S.imports||[]).some(i=>i.doc===d)?` <a href="#" data-src="${esc(d)}" style="white-space:nowrap">원문 대조</a>`:''}${!STATIC&&(S.imports||[]).some(i=>i.doc===d&&isReqif(i.summary?.file||i.path))?` <a href="#" data-rq style="white-space:nowrap">ReqIF 회신</a>`:''}`).join('<br>')||'전개로 생성됨'}</div>`;
   $('#left').querySelectorAll('[data-src]').forEach(a=>a.onclick=e=>{e.preventDefault();openSource(a.dataset.src);});
@@ -1228,7 +1243,10 @@ function viewHistory(){
 }
 
 // ---------------- ARCHITECTURE CANVAS: blocks and interface lines are work items ----------------
-const SC_DASH={power:'',pwm:'',spi:'7 4',can:'2 4',analog:'10 4 2 4',digital:'5 3',mech:''};
+const SC_DASH={power:'',pwm:'',spi:'7 4',can:'2 4',analog:'10 4 2 4',digital:'5 3',mech:'',sw:'3 3'};
+const LAYER={ext:'외부',hw:'HW',sw:'SW'}, LAYER_BAND={ext:'외부 환경 (ECU 경계 밖)',hw:'ECU 하드웨어',sw:'ECU 소프트웨어'};
+function ifKind(e){ const a=(S.byId[e.attrs.from]||{}).attrs?.layer, b=(S.byId[e.attrs.to]||{}).attrs?.layer; if(!a||!b) return ''; if(a==='ext'||b==='ext') return 'ext'; if(a!==b) return 'hsi'; return a; }
+const IF_KIND={ext:'외부 인터페이스',hsi:'HSI (HW-SW 인터페이스)',sw:'SW 내부 인터페이스',hw:'HW 내부 인터페이스'};
 const RES_LABEL={PASS:'PASS',FAIL:'FAIL',BLOCKED:'BLOCKED',NOT_RUN:'미수행'};
 const resLabel=s=>RES_LABEL[s]||s;
 const fmtAt=t=>typeof t==='number'?new Date(t*1000).toLocaleString():String(t||'');
@@ -1252,8 +1270,8 @@ function nodeHTML(n,p,ro){
   const a=n.attrs, v=verifiers(n.id), c={PASS:0,FAIL:0,other:0};
   v.forEach(x=>{const s=x.t.attrs.result?.status; if(s==='PASS')c.PASS++; else if(s==='FAIL')c.FAIL++; else c.other++;});
   const sus=(S.up[n.id]||[]).some(l=>l.suspect), sw=(S.down[n.id]||[]).filter(l=>l.role==='controls').length;
-  return `<div class="node" tabindex="0" aria-label="${esc(n.id)} ${esc(n.title)}" data-node="${esc(n.id)}" style="left:${p.x}px;top:${p.y}px;--c:${tcolor(n.type)}">
-    <div class="row" style="gap:4px"><span class="id" style="--c:${tcolor(n.type)};font-size:11.5px">${esc(n.id)}</span>${a.asil&&a.asil!=='QM'?`<span class="chip" style="border:1px solid var(--line);background:transparent">ASIL ${esc(a.asil)}</span>`:''}${sus?'<span class="chip sus" title="상위 변경으로 재검토 필요">SUS</span>':''}</div>
+  return `<div class="node${a.layer?' lay-'+esc(a.layer):''}" tabindex="0" aria-label="${esc(n.id)} ${esc(n.title)}${a.layer?' · '+(LAYER[a.layer]||a.layer):''}" data-node="${esc(n.id)}" style="left:${p.x}px;top:${p.y}px;--c:${tcolor(n.type)}">
+    <div class="row" style="gap:4px"><span class="id" style="--c:${tcolor(n.type)};font-size:11.5px">${esc(n.id)}</span>${a.layer?`<span class="laytag">${esc(LAYER[a.layer]||a.layer)}</span>`:''}${a.asil&&a.asil!=='QM'?`<span class="chip" style="border:1px solid var(--line);background:transparent">ASIL ${esc(a.asil)}</span>`:''}${sus?'<span class="chip sus" title="상위 변경으로 재검토 필요">SUS</span>':''}</div>
     <div class="nt">${esc(n.title)}</div>${a.hw?.part_number?`<div class="np" title="${esc(a.hw.part_number)}">${esc(a.hw.part_number)}</div>`:''}
     <div class="nb">${c.PASS?`<span class="res PASS" title="PASS ${c.PASS}건">✓ ${c.PASS}</span>`:''}${c.FAIL?`<span class="res FAIL" title="FAIL ${c.FAIL}건">✕ ${c.FAIL}</span>`:''}${c.other?`<span class="res" title="결과 없음 ${c.other}건">○ ${c.other}</span>`:''}${!v.length?'<span class="res" title="검증 TC 없음">TC 없음</span>':''}${sw?`<span class="chip" title="이 블록을 제어하는 SW (controls)">SW ${sw}</span>`:''}</div>
     ${ro?'':`<button class="port" data-port="${esc(n.id)}" aria-label="${esc(n.id)} 에서 인터페이스 연결" title="다른 블록으로 끌어 인터페이스 연결"></button>`}</div>`;
@@ -1382,12 +1400,25 @@ async function stageUnits(st){
 // ---------------- dynamic view: sequence and state scenarios of an architecture ----------------
 const svgT=t=>esc(t.length>30?t.slice(0,29)+'…':t);
 function dynSeq(P){
-  const ps=P.participants, W=170, top=46, rowH=46, w=Math.max(ps.length*W,340), h=top+P.steps.length*rowH+24, x=k=>ps.findIndex(p=>p.key===k)*W+W/2;
-  let g=ps.map((p,i)=>`<line x1="${i*W+W/2}" y1="${top-8}" x2="${i*W+W/2}" y2="${h-10}" class="dl"/><rect x="${i*W+10}" y="6" width="${W-20}" height="32" rx="6" class="dp ${p.item?'':'unk'}" ${p.item?`data-open="${esc(p.item)}"`:''}/><text x="${i*W+W/2}" y="27" text-anchor="middle" class="dt b">${svgT(p.name.length>18?p.name.slice(0,17)+'…':p.name)}</text>`).join('');
-  P.steps.forEach((s,i)=>{const y=top+i*rowH+30, a=x(s.from), b=x(s.to), lbl=`${i+1}. ${s.msg}`;
-    if(a===b) g+=`<path d="M${a} ${y-14} h34 v14 h-28" class="da" marker-end="url(#dah)"/><text x="${a+40}" y="${y-10}" class="dt">${svgT(lbl)}</text>${s.extra?`<text x="${a+40}" y="${y+4}" class="dt m">[${svgT(s.extra)}]</text>`:''}`;
-    else{const d=b>a?-6:6; g+=`<line x1="${a}" y1="${y}" x2="${b+d}" y2="${y}" class="da" marker-end="url(#dah)"/><text x="${(a+b)/2}" y="${y-7}" text-anchor="middle" class="dt">${svgT(lbl)}</text>${s.extra?`<text x="${(a+b)/2}" y="${y+14}" text-anchor="middle" class="dt m">[${svgT(s.extra)}]</text>`:''}`;}});
-  return `<svg class="dyn" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="시퀀스 다이어그램"><defs><marker id="dah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="dh"/></marker></defs>${g}</svg>`;
+  const ps=P.participants, W=170, top=46, rowH=46, fh=26, w=Math.max(ps.length*W,340), x=k=>ps.findIndex(p=>p.key===k)*W+W/2;
+  const rows=P.rows&&P.rows.length?P.rows:P.steps.map((_,i)=>({type:'step',step:i,depth:0}));
+  let y=top, body='', frames='', bud=''; const open=[];      // frames: loop / alt … else … end around the steps they hold
+  for(const r of rows){
+    if(r.type==='frame'){ open.push({y0:y+4,kind:r.kind,label:r.label,depth:r.depth}); y+=fh; }
+    else if(r.type==='else'){ const f=open[open.length-1]; if(f){ const ins=6+f.depth*8; frames+=`<line x1="${ins}" y1="${y+6}" x2="${w-ins}" y2="${y+6}" class="dfl"/><text x="${ins+8}" y="${y+21}" class="dt b">[${svgT(r.label||'else')}]</text>`; } y+=fh; }
+    else if(r.type==='end'){ const f=open.pop(); if(f){ const ins=6+f.depth*8, tw=Math.min(w-2*ins,[...(f.kind+' '+f.label)].reduce((a,c)=>a+(c.charCodeAt(0)>0x1100?11.5:6.9),0)+18);
+        frames+=`<rect x="${ins}" y="${f.y0}" width="${w-2*ins}" height="${y+6-f.y0}" rx="6" class="dfr ${f.kind}"/><rect x="${ins}" y="${f.y0}" width="${tw}" height="18" rx="4" class="dft ${f.kind}"/><text x="${ins+8}" y="${f.y0+13}" class="dt dftx" style="fill:#fff">${svgT(f.kind+(f.label?' '+f.label:''))}</text>`; } y+=10; }
+    else { const s=P.steps[r.step], i=r.step, yy=y+30, a=x(s.from), b=x(s.to), lbl=`${i+1}. ${s.msg}`, ex=s.extra||s.ms!=null?`[${s.ms!=null?'+':''}${s.extra}]`:'';
+      if(a===b) body+=`<path d="M${a} ${yy-14} h34 v14 h-28" class="da" marker-end="url(#dah)"/><text x="${a+40}" y="${yy-10}" class="dt">${svgT(lbl)}</text>${ex?`<text x="${a+40}" y="${yy+4}" class="dt m">${svgT(ex)}</text>`:''}`;
+      else{const d=b>a?-6:6; body+=`<line x1="${a}" y1="${yy}" x2="${b+d}" y2="${yy}" class="da" marker-end="url(#dah)"/><text x="${(a+b)/2}" y="${yy-7}" text-anchor="middle" class="dt">${svgT(lbl)}</text>${ex?`<text x="${(a+b)/2}" y="${yy+14}" text-anchor="middle" class="dt m">${svgT(ex)}</text>`:''}`;}
+      y+=rowH; }
+  }
+  const h=y+24;
+  const life=ps.map((p,i)=>`<line x1="${i*W+W/2}" y1="${top-8}" x2="${i*W+W/2}" y2="${h-10}" class="dl"/><rect x="${i*W+10}" y="6" width="${W-20}" height="32" rx="6" class="dp ${p.item?'':'unk'}${p.item&&S.byId[p.item]?.attrs?.layer?' lay-'+S.byId[p.item].attrs.layer:''}" ${p.item?`data-open="${esc(p.item)}"`:''}/><text x="${i*W+W/2}" y="27" text-anchor="middle" class="dt b">${svgT(p.name.length>18?p.name.slice(0,17)+'…':p.name)}</text>`).join('');
+  const B=P.budget; const f=v=>(+v.toFixed(3)).toString();
+  if(B&&B.parts.length) bud=`<div class="dbud ${B.limit_ms!=null&&B.margin_ms<0?'over':''}"><b>시간 배분${B.label?' — '+esc(B.label):''}</b> ${B.parts.map(p=>`${f(p.ms)} ms <span class="muted">(${p.step}. ${esc(p.msg)})</span>`).join(' + ')} = <b>${f(B.total_ms)} ms</b>${B.limit_ms!=null?` / 한도 ${esc(B.limit)} · ${B.margin_ms<0?`<b>초과 ${f(-B.margin_ms)} ms</b>`:`여유 ${f(B.margin_ms)} ms`}`:' <span class="muted">(한도 미지정 — “budget 이름 200 ms” 한 줄을 추가하세요)</span>'}</div>`;
+  else if(B) bud=`<div class="dbud"><b>시간 한도 ${esc(B.label)} ${esc(B.limit)}</b> <span class="muted">— 합산할 단계가 없습니다. 걸리는 시간을 [+10 ms] 처럼 + 로 적으세요.</span></div>`;
+  return `<svg class="dyn" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="시퀀스 다이어그램"><defs><marker id="dah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="dh"/></marker></defs>${frames}${life}${body}</svg>${bud}`;
 }
 function dynStateSvg(P){
   const ps=P.participants, n=ps.length, hw=62, hh=17, W=Math.max(520,Math.min(900,n*150)), H=Math.max(240,n<=2?200:n*58), cx=W/2, cy=H/2+6, rx=W/2-hw-40, ry=H/2-hh-34;
@@ -1413,7 +1444,7 @@ async function stageDyn(st){
   let D; try{ D=await api('/api/dynamic?canvas='+encodeURIComponent(st.canvas)); }catch(e){ body.innerHTML=`<div class="empty">${esc(e.message)}</div>`; return; }
   const can=!STATIC&&atLeast('engineer');
   const ex=D.blocks.length>=2?`${D.blocks[0].name} -> ${D.blocks[1].name}: 요청 [10 ms 주기]\n${D.blocks[1].name} -> ${D.blocks[0].name}: 응답`:'Sensor -> Controller: 측정값 [1 ms]\nController -> Actuator: 구동 명령';
-  const edit=async(d)=>{ const v=await formDlg({title:d?`${d.id} 수정`:'새 동적 시나리오',desc:'한 줄에 하나씩 “보내는 쪽 -> 받는 쪽: 메시지 [타이밍·조건]” 으로 적습니다. 이름은 블록도의 블록 이름이나 ID 를 쓰세요.',ok:'저장',fields:[
+  const edit=async(d)=>{ const v=await formDlg({title:d?`${d.id} 수정`:'새 동적 시나리오',desc:'한 줄에 하나씩 “보내는 쪽 -> 받는 쪽: 메시지 [타이밍·조건]” 으로 적습니다. 이름은 블록도의 블록 이름이나 ID 를 쓰세요. 시퀀스는 “loop 이름 … end”, “alt 조건 … else 조건 … end” 로 묶을 수 있고, 걸리는 시간을 [+10 ms] 처럼 + 로 적고 “budget FTTI 200 ms” 한 줄을 넣으면 합계와 여유를 계산합니다.',ok:'저장',fields:[
       {k:'title',label:'시나리오 이름',value:d?.title||'',ph:'예: 정상 기동 시퀀스',req:true},{k:'kind',label:'종류',type:'select',value:d?.kind||'sequence',options:Object.entries(D.kinds)},
       {k:'script',label:'내용',type:'textarea',value:d?d.script:ex,ph:ex},{k:'reqs',label:'이 시나리오가 설명하는 요구사항 ID (쉼표로 구분)',value:(d?.reqs||[]).join(', '),ph:'예: SYS2-0012, SYS2-0031'},{k:'note',label:'비고 (가정 · 타이밍 예산 · 자원 사용)',type:'textarea',value:d?.note||''}]});
     if(!v) return; try{ await api('/api/dynamic',{...v,id:d?.id,canvas:st.canvas}); toast('저장했습니다'); stageDyn(st); }catch(e){ toast(e.message); } };
@@ -1429,10 +1460,31 @@ async function stageDyn(st){
   body.querySelectorAll('[data-dye]').forEach(b=>b.onclick=()=>edit(D.scenarios.find(d=>d.id===b.dataset.dye)));
   body.querySelectorAll('[data-dyd]').forEach(b=>b.onclick=async()=>{ if(!confirm(`${b.dataset.dyd} 시나리오를 삭제할까요?`)) return; await api('/api/dynamic/delete',{id:b.dataset.dyd}); stageDyn(st); });
 }
+async function stageDec(st){
+  const body=$('#stageBody'); $('#left').innerHTML=''; body.innerHTML='<div class="muted">불러오는 중…</div>';
+  let D; try{ D=await api('/api/decisions?canvas='+encodeURIComponent(st.canvas)); }catch(e){ body.innerHTML=`<div class="empty">${esc(e.message)}</div>`; return; }
+  const can=!STATIC&&atLeast('engineer');
+  const edit=async(d)=>{ const v=await formDlg({title:d?`${d.id} 수정`:'새 설계 결정',desc:'아키텍처에서 무엇을 놓고 고민했고, 어떤 대안 가운데 무엇을 왜 골랐는지 남깁니다. 대안은 한 줄에 하나씩 “이름: 설명” 으로 적고, 채택한 안 앞에 * 를 붙이세요.',ok:'저장',fields:[
+      {k:'title',label:'결정할 문제',value:d?.title||'',ph:'예: 안전 상태 달성 방식',req:true},
+      {k:'alternatives',label:'검토한 대안 (채택안 앞에 *)',type:'textarea',value:d?d.alternatives.map(a=>`${a.selected?'* ':'- '}${a.name}${a.desc?': '+a.desc:''}`).join('\n'):'- 대안 A: 설명\n* 대안 B: 설명',ph:'- 대안 A: 설명\n* 대안 B: 설명'},
+      {k:'rationale',label:'선정 사유 (기준과 근거)',type:'textarea',value:d?.rationale||'',ph:'예: 단일 고장에서도 전원 차단만으로 안전 상태에 도달한다'},
+      {k:'reqs',label:'관련 요구사항·요소 ID (쉼표로 구분)',value:(d?.reqs||[]).join(', '),ph:'예: SYS2-SAFE-0004, SYS3-0008'}]});
+    if(!v) return; try{ await api('/api/decisions',{...v,id:d?.id,canvas:st.canvas}); toast('저장했습니다'); stageDec(st); }catch(e){ toast(e.message); } };
+  body.innerHTML=`<div class="row" style="margin-bottom:12px"><span class="muted" style="font-size:13px">이 구조를 <b>왜</b> 골랐는지 — 검토한 대안과 선정 사유를 남깁니다 (${esc(st.aspice)} 아키텍처 분석의 증적).</span><span class="spacer"></span>${can?'<button class="btn pri" id="adNew">새 설계 결정</button>':''}</div>
+    ${D.decisions.length?D.decisions.map(d=>`<div class="adr"><div class="row"><b>${esc(d.id)} · ${esc(d.title)}</b><span class="spacer"></span><span class="muted" style="font-size:12px">${esc(d.updated_by||'')} · ${fmtT(d.updated)}</span>${can?`<button class="btn sm" data-ade="${esc(d.id)}">수정</button><button class="btn sm" data-add="${esc(d.id)}">삭제</button>`:''}</div>
+      ${d.alternatives.map(a=>`<div class="alt ${a.selected?'sel':''}"><div class="row"><b>${esc(a.name)}</b><span class="spacer"></span><span class="chip ${a.selected?'approved':''}">${a.selected?'채택':'미채택'}</span></div>${a.desc?`<div>${esc(a.desc)}</div>`:''}</div>`).join('')}
+      <div class="why"><b>선정 사유</b> ${esc(d.rationale)}</div>
+      ${d.reqs.length?`<div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px"><span class="muted" style="font-size:12px">관련</span>${d.reqs.map(r=>`<span class="id" data-open="${esc(r)}" style="--c:${tcolor(S.byId[r]?.type)};cursor:pointer">${esc(r)}</span>`).join('')}</div>`:''}</div>`).join('')
+    :`<div class="empty"><b>설계 결정 기록이 아직 없습니다</b>${can?'안전 상태 달성 방식, 제어 루프 구성, HW/SW 분담처럼 대안을 놓고 고른 것을 “새 설계 결정”으로 남기세요.':''}</div>`}`;
+  bindOpen(body);
+  if($('#adNew')) $('#adNew').onclick=()=>edit(null);
+  body.querySelectorAll('[data-ade]').forEach(b=>b.onclick=()=>edit(D.decisions.find(d=>d.id===b.dataset.ade)));
+  body.querySelectorAll('[data-add]').forEach(b=>b.onclick=async()=>{ if(!confirm(`${b.dataset.add} 설계 결정을 삭제할까요?`)) return; await api('/api/decisions/delete',{id:b.dataset.add}); stageDec(st); });
+}
 function stageCanvas(st){
   const M=canvasModel(st), body=$('#stageBody'), ro=!!STATIC; CV.inDoc=false;
   CV.model=M; CV.st=st; if(CV.sel&&!S.byId[CV.sel.id]) CV.sel=null;
-  const legend=`<div class="legend" aria-label="신호 분류 범례">${Object.entries(S.signal_classes||{}).map(([k,n])=>`<span><svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" class="edge ${k}" style="stroke:var(--sc-${k})" ${SC_DASH[k]?`stroke-dasharray="${SC_DASH[k]}"`:''}/></svg>${esc(n)}</span>`).join('')}</div>`;
+  const legend=`<div class="legend" aria-label="신호 분류 범례">${Object.entries(S.signal_classes||{}).map(([k,n])=>`<span><svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" class="edge ${k}" style="stroke:var(--sc-${k})" ${SC_DASH[k]?`stroke-dasharray="${SC_DASH[k]}"`:''}/></svg>${esc(n)}</span>`).join('')}<label class="row" style="gap:5px;font-size:12px;color:var(--muted);margin-left:8px"><input type="checkbox" id="cvNames" ${CV.names?'checked':''} style="width:auto;height:auto"> 선에 이름 표시</label></div>`;
   body.innerHTML=`<div class="cvtool">${ro?'':`<button class="btn" id="cvAdd">+ 블록</button><a class="btn" href="/api/arch/${st.id}" title="블록도를 JSON(diagram-as-code)으로 저장해 Git 에 커밋">JSON 내보내기</a><label class="btn" style="cursor:pointer">JSON 가져오기<input type="file" id="cvImp" accept=".json,application/json" hidden></label>${st.id==='HWE2'?'<button class="btn" id="cvSample">샘플 HW 아키텍처</button>':''}`}${STATIC?'':`<a class="btn" href="/api/arch/${st.id}.svg" download title="블록도를 SVG 그림 파일로 저장 (브라우저, PowerPoint, Visio, draw.io 에서 열림)">SVG</a><a class="btn" href="/api/arch/${st.id}.xmi" download title="Sparx Enterprise Architect 로 가져올 XMI 2.1 파일 — EA 에서 Publish > Import Package from XMI">EA (XMI)</a>`}
      <span class="muted" style="font-size:12px">블록을 끌어 배치 · 블록 오른쪽 ● 를 다른 블록으로 끌면 인터페이스 · 블록/선을 누르면 추적 정보</span></div>
      <div style="margin:-2px 0 10px">${legend}</div>
@@ -1444,7 +1496,7 @@ function stageCanvas(st){
     if($('#cvSample')) $('#cvSample').onclick=async()=>{try{const r=await api('/api/sample/hw',{});CV.sel=null;await load();notifyOthers();toast(`샘플 HW 아키텍처: 블록 신규 ${r.created.length} · 갱신 ${r.updated.length} · 인터페이스 ${r.interfaces} · TC ${r.tests} · 결과 ${r.results}`);}catch(e){toast(e.message);}};
   }
   if(!M.nodes.length){CV.model=null;return;}
-  growStage(); drawEdges(); bindCanvas(ro); renderInsp();
+  growStage(); drawEdges(); if($('#cvNames')) $('#cvNames').onchange=e=>{CV.names=e.target.checked;drawEdges();}; bindCanvas(ro); renderInsp();
   const wt=CV.wave&&S.byId[CV.wave]; if(wt?.attrs.result?.waveform) renderWave($('#wave'),wt);
 }
 function growStage(){
@@ -1477,13 +1529,21 @@ function drawEdges(){
     const on=(sel?.kind==='edge'&&sel.id===e.id)||(selNode&&(e.attrs.from===selNode||e.attrs.to===selNode));
     const sus=(S.up[e.id]||[]).some(l=>l.suspect);
     paths+=`<path class="edge ${c}${on?' sel':''}${on&&!dash?' flow':''}" d="${d}" style="stroke:var(--sc-${c})" ${dash?`stroke-dasharray="${dash}"`:''} marker-end="url(#ar-${c})"/><path class="ehit" d="${d}" data-edge="${esc(e.id)}"><title>${esc(e.id)} ${esc(e.title)}</title></path>`;
-    const name=(sus?'⚠ ':'')+(on||e.title.length<=18?e.title:e.title.slice(0,17)+'…'), w=txtW(name);
+    const byId=!CV.names&&M.edges.length>12&&!on;      // a crowded diagram shows interface IDs; the name comes with selection, hover or the switch
+    const name=(sus?'⚠ ':'')+(byId?e.id:(on||e.title.length<=18?e.title:e.title.slice(0,17)+'…')), w=txtW(name);
     let box=null;   // nudge the label off other labels and off blocks
     for(const d2 of [0,20,-20,40,-40,60,-60]){const b={l:lx-w/2,r:lx+w/2,t:ly-9+d2,b:ly+9+d2};if(!hit(b,placed)&&!hit(b,boxes)){box=b;break;}}
     box=box||{l:lx-w/2,r:lx+w/2,t:ly-9,b:ly+9}; placed.push(box);
     labels+=`<g class="elab${on?' sel':''}" data-edge="${esc(e.id)}" style="cursor:pointer"><rect rx="4" x="${box.l}" y="${box.t}" width="${w}" height="18"/><text x="${lx}" y="${box.t+13}" text-anchor="middle">${esc(name)}</text></g>`;
   });
-  svg.innerHTML='<defs>'+Object.keys(S.signal_classes||{}).map(c=>`<marker id="ar-${c}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--sc-${c})"/></marker>`).join('')+'</defs>'+paths+labels;
+  let bands='';      // layer bands behind the blocks: outside the ECU / hardware / software, and the ECU boundary around the last two
+  { const hull={}; for(const n of M.nodes){ const l=n.attrs.layer, r=R[n.id]; if(!l||!r) continue; const h=hull[l]||(hull[l]={l:1e9,t:1e9,r:-1e9,b:-1e9}); h.l=Math.min(h.l,r.l);h.t=Math.min(h.t,r.t);h.r=Math.max(h.r,r.r);h.b=Math.max(h.b,r.b); }
+    const ks=Object.keys(hull);
+    if(ks.length>1){ const L=Math.min(...ks.map(k=>hull[k].l))-22, Rr=Math.max(...ks.map(k=>hull[k].r))+22;
+      const inner=['hw','sw'].filter(k=>hull[k]);
+      if(inner.length){ const t=Math.min(...inner.map(k=>hull[k].t))-40, b=Math.max(...inner.map(k=>hull[k].b))+22; bands+=`<rect class="band ecu" x="${L-10}" y="${t}" width="${Rr-L+20}" height="${b-t}" rx="14"/><text class="bandl" x="${Rr+6}" y="${t+14}" text-anchor="end">ECU 경계</text>`; }
+      for(const k of ['ext','hw','sw']) if(hull[k]){ const h=hull[k]; bands+=`<rect class="band ${k}" x="${L}" y="${h.t-30}" width="${Rr-L}" height="${h.b-h.t+44}" rx="12"/><text class="bandl" x="${L+12}" y="${h.t-12}">${LAYER_BAND[k]}</text>`; } } }
+  svg.innerHTML=bands+'<defs>'+Object.keys(S.signal_classes||{}).map(c=>`<marker id="ar-${c}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--sc-${c})"/></marker>`).join('')+'</defs>'+paths+labels;
   svg.querySelectorAll('[data-edge]').forEach(p=>{p.style.pointerEvents=p.tagName==='g'?'all':'stroke';p.addEventListener('click',ev=>{ev.stopPropagation();CV.sel={kind:'edge',id:p.dataset.edge};refreshSel();});});
 }
 function bindCanvas(ro){
@@ -1530,6 +1590,9 @@ function refreshSel(){drawEdges();renderInsp();docInspExtra();}
 function inspDocInfo(){      // what the document tables say about the selected block or interface (pins, part constraints, safety mechanisms)
   const el=$('#insp'), sel=CV.sel, it=sel&&S.byId[sel.id]; if(!el||!it) return; const a=it.attrs||{}; let h='';
   const src=id=>`<span class="id" data-open="${esc(id)}" style="cursor:pointer">${esc(id)}</span>`;
+  if(sel.kind==='edge'&&ifKind(it)) h+=`<div class="grp"><b>분류</b><div style="font-size:12.5px">${IF_KIND[ifKind(it)]}</div></div>`;
+  if(sel.kind==='node'&&a.layer) h+=`<div class="grp"><b>계층</b><div style="font-size:12.5px">${esc(LAYER_BAND[a.layer]||a.layer)}</div></div>`;
+  if(a.timing) h+=`<div class="grp"><b>타이밍·제약</b><div style="font-size:12.5px">${esc(a.timing)}${a.timing_auto?' <span class="chip" title="할당된 요구사항에 적힌 주기·시간 값을 모은 초안입니다. 표에서 고치세요.">자동 초안</span>':''}</div></div>`;
   if(a.from_doc) h+=`<div class="grp"><b>출처</b><div style="font-size:12.5px">고객 문서 ${esc(a.from_doc.caption)} ${src(a.from_doc.id)}${a.external?' · 외부 인터페이스':''}</div></div>`;
   else if(a.assumed) h+=`<div class="grp"><b>출처</b><div style="font-size:12.5px"><span class="chip warn">가정</span> 전개할 때 기본 구성으로 그린 인터페이스 — 검토 필요</div></div>`;
   if((a.pins||[]).length) h+=`<div class="grp"><b>커넥터 핀 (${a.pins.length}행)</b><div style="max-height:240px;overflow:auto"><table class="wt" style="font-size:12px"><thead><tr><th>커넥터</th><th>핀</th><th>신호</th><th>방향</th><th>전압/전류</th><th>비고</th></tr></thead><tbody>${a.pins.map(p=>`<tr><td>${esc(p.connector)}</td><td>${esc(p.pin)}</td><td>${esc(p.signal)}</td><td>${esc(p.direction)}</td><td>${esc(p.electrical)}</td><td>${esc(p.note)}</td></tr>`).join('')}</tbody></table></div></div>`;
@@ -1576,8 +1639,9 @@ function renderInsp(){
   if(!selIt){
     const tcs=[...new Map([...M.nodes,...M.edges].flatMap(n=>verifiers(n.id)).map(x=>[x.t.id,x.t])).values()];
     const cnt={PASS:0,FAIL:0,other:0}; tcs.forEach(t=>{const s=t.attrs.result?.status;s==='PASS'?cnt.PASS++:s==='FAIL'?cnt.FAIL++:cnt.other++;});
-    const noUp=M.nodes.filter(n=>!(S.up[n.id]||[]).some(l=>l.state==='confirmed'&&l.role!=='relates'));
-    const noTc=M.nodes.filter(n=>!verifiers(n.id).length);
+    const inEcu=M.nodes.filter(n=>n.attrs.layer!=='ext');      // elements outside the ECU boundary carry no allocation and no test of ours
+    const noUp=inEcu.filter(n=>!(S.up[n.id]||[]).some(l=>l.state==='confirmed'&&l.role!=='relates'));
+    const noTc=inEcu.filter(n=>!verifiers(n.id).length);
     const noSw=st.id==='HWE2'?M.nodes.filter(n=>!(S.down[n.id]||[]).some(l=>l.role==='controls')):[];
     el.innerHTML=`<h3>${esc(st.aspice)} 블록도</h3><div class="muted">블록 ${M.nodes.length} · 인터페이스 ${M.edges.length}</div>
       <div class="grp"><b>검증 현황 (${tcs.length} TC)</b><div class="row" style="gap:6px;margin:2px 0 6px"><span class="res PASS">PASS ${cnt.PASS}</span><span class="res FAIL" style="${cnt.FAIL?'':'background:transparent;color:var(--muted);border-color:var(--line);font-weight:400'}">FAIL ${cnt.FAIL}</span><span class="res">미수행 ${cnt.other}</span></div>

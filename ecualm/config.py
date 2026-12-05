@@ -132,20 +132,94 @@ DEFAULT_CONFIG: dict = {
     },
     # Default block diagram of those elements: where each is placed (column, row) and the interfaces drawn between
     # them when both ends exist (derive SYS2 → SYS3). Drafts to review; set your own in alm.json ("sys3_diagram").
+    # Layer and default responsibility of each system element. ext = outside the ECU boundary, hw / sw = inside.
+    "sys3_elements": {
+        "제어기 MCU": {"layer": "hw", "role": "모든 SW 요소의 실행 플랫폼. 코어·메모리와 PWM·ADC·통신 페리페럴을 제공한다."},
+        "전원 회로 (PMIC)": {"layer": "hw", "role": "배터리 전압을 내부 전원 레일로 변환하고 리셋·와치독으로 MCU 를 감시한다."},
+        "통신 트랜시버": {"layer": "hw", "role": "차량 버스의 물리 계층 변환과 웨이크업 감지를 수행한다."},
+        "구동 드라이버": {"layer": "hw", "role": "구동 지령을 증폭해 액추에이터를 구동하고 구동 전류를 측정한다."},
+        "하드웨어 안전 차단 경로 (Shut-off Path)": {"layer": "hw", "role": "SW 와 독립된 경로로 구동을 차단해 안전 상태를 만든다."},
+        "PCB 및 하우징": {"layer": "hw", "role": "회로 기판과 하우징. 환경·EMC 조건을 견딘다."},
+        "기구부 및 커넥터": {"layer": "hw", "role": "외부 커넥터와 기구부."},
+        "액추에이터 및 센서": {"layer": "ext", "role": "제어 대상 액추에이터와 그 센서 (ECU 경계 밖)."},
+        "차량 전원 (배터리·IGN)": {"layer": "ext", "role": "ECU 에 전원과 점화 신호를 공급하는 차량 측 전원."},
+        "차량 네트워크 (CAN)": {"layer": "ext", "role": "ECU 와 신호를 주고받는 차량 측 제어기와 버스."},
+    },
+    # System-level SW elements. A SYS.2 requirement goes to the SW element whose keywords it mentions most
+    # (else the one that lists its domain), and to the HW elements whose keywords it mentions.
+    "sys3_sw_elements": [
+        {"name": "통신·진단 SW", "domains": ["COM", "DIAG", "MFG"], "role": "차량 통신 송수신과 무결성 검증, 진단 서비스와 고장 코드 관리.",
+         "keywords": ["CAN", "E2E", "타임아웃", "UDS", "DTC", "진단", "NM", "PDU", "DID", "스냅숏", "EOL", "신호"]},
+        {"name": "토크·위치 제어 SW", "domains": ["MOT", "GEN"], "role": "요구 토크를 액추에이터 위치·전류 지령으로 바꾸고 제어 루프를 수행.",
+         "keywords": ["토크", "위치 제어", "전류 제어", "PID", "FOC", "이득", "Kiss", "학습", "캘리브레이션", "견인", "요 ", "휠속", "프리로드"]},
+        {"name": "열 모델·보호 SW", "domains": [], "role": "온도를 추정하고 과열 시 허용 출력을 제한.",
+         "keywords": ["온도", "열 모델", "과열", "마모", "슬립 에너지", "열 보호", "디레이팅"]},
+        {"name": "기능 안전 감시 SW", "domains": ["SAFE"], "role": "지령과 실측을 교차 검증하고 안전 목표 위반 시 안전 상태로 천이시킨다.",
+         "keywords": ["안전", "SAFE", "FTTI", "타당성", "감시", "고장 반응", "의도하지 않은", "이중 측정", "불일치"]},
+        {"name": "모드·전원 관리 SW", "domains": ["PWR", "NVM", "TIME"], "role": "운용 상태 천이, 기동·셧다운, 전압 범위별 동작과 비휘발성 데이터 관리.",
+         "keywords": ["상태", "천이", "SLEEP", "INIT", "STANDBY", "웨이크", "셧다운", "NvM", "KL15", "KL30", "전압", "암전류", "크랭킹"]},
+        {"name": "보안·업데이트 SW", "domains": ["SEC"], "role": "보안 통신, 키 관리, 부트와 SW 업데이트.",
+         "keywords": ["보안", "SecOC", "HSM", "부트", "OTA", "업데이트", "서명", "키 "]},
+        {"name": "BSW / MCAL", "domains": ["ARCH"], "role": "MCU 하드웨어 추상화와 기본 서비스 (드라이버, OS, 와치독 관리).",
+         "keywords": ["AUTOSAR", "MCAL", "BswM", "EcuM", "OS ", "태스크", "CDD", "ARXML", "RTE", "WdgM", "스택 사용", "CPU 부하"]},
+    ],
+    "sys3_hw_keywords": {
+        "전원 회로 (PMIC)": ["KL30", "KL15", "전압", "암전류", "크랭킹", "리셋", "센서 전원"],
+        "통신 트랜시버": ["트랜시버", "Partial Networking", "웨이크업"],
+        "구동 드라이버": ["게이트", "상전류", "인버터", "PWM", "과전류", "션트", "MOSFET"],
+        "하드웨어 안전 차단 경로 (Shut-off Path)": ["차단", "비교기", "독립된 하드웨어", "와치독 위반"],
+        "제어기 MCU": ["Lockstep", "RAM", "ROM", "Flash", "코어", "HSM", "MPU"],
+        "PCB 및 하우징": ["방수", "진동", "EMC", "하우징", "염수", "CISPR", "ISO 16750"],
+        "기구부 및 커넥터": ["커넥터", "하네스"],
+    },
+    # Default block diagram: where each element is placed (column, row; rows follow the layers) and the interfaces
+    # drawn when both ends exist (derive SYS2 → SYS3). Drafts to review; set your own in alm.json ("sys3_diagram").
     "sys3_diagram": {
-        "layout": {"기구부 및 커넥터": [0, 1], "전원 회로 (PMIC)": [1, 0], "통신 트랜시버": [1, 2], "제어기 MCU": [2, 1],
-                   "하드웨어 안전 차단 경로 (Shut-off Path)": [3, 0], "구동 드라이버": [3, 1], "액추에이터 및 센서": [3, 2],
-                   "PCB 및 하우징": [0, 3]},
+        "layout": {"차량 네트워크 (CAN)": [0, 0], "차량 전원 (배터리·IGN)": [1, 0], "액추에이터 및 센서": [3, 0],
+                   "통신 트랜시버": [0, 1], "전원 회로 (PMIC)": [1, 1], "제어기 MCU": [2, 1], "구동 드라이버": [3, 1],
+                   "기구부 및 커넥터": [0, 2], "PCB 및 하우징": [1, 2], "하드웨어 안전 차단 경로 (Shut-off Path)": [3, 2],
+                   "모드·전원 관리 SW": [0, 3], "보안·업데이트 SW": [1, 3], "BSW / MCAL": [2, 3], "기능 안전 감시 SW": [3, 3],
+                   "통신·진단 SW": [0, 4], "토크·위치 제어 SW": [1, 4], "열 모델·보호 SW": [2, 4]},
         "interfaces": [
             ["전원 회로 (PMIC)", "제어기 MCU", "power", "MCU 전원", ["5V", "3.3V", "리셋"]],
             ["전원 회로 (PMIC)", "구동 드라이버", "power", "드라이버 전원", ["배터리 전압"]],
-            ["통신 트랜시버", "제어기 MCU", "can", "차량 통신", ["CAN-FD Rx/Tx"]],
-            ["제어기 MCU", "구동 드라이버", "pwm", "구동 지령", ["PWM", "게이트 인에이블"]],
-            ["구동 드라이버", "액추에이터 및 센서", "mech", "모터 상 출력", ["U", "V", "W"]],
-            ["액추에이터 및 센서", "제어기 MCU", "analog", "위치·전류·온도 피드백", ["위치", "상전류", "온도"]],
-            ["제어기 MCU", "하드웨어 안전 차단 경로 (Shut-off Path)", "digital", "차단 지령·와치독", ["차단 요청", "와치독"]],
             ["하드웨어 안전 차단 경로 (Shut-off Path)", "구동 드라이버", "digital", "게이트 차단", ["게이트 차단"]],
+            ["통신 트랜시버", "BSW / MCAL", "can", "CAN RX/TX", ["CAN RX", "CAN TX", "트랜시버 모드 제어"]],
+            ["BSW / MCAL", "구동 드라이버", "pwm", "PWM·게이트 인에이블", ["PWM", "게이트 인에이블"]],
+            ["구동 드라이버", "BSW / MCAL", "analog", "전류 측정", ["상전류 ADC"]],
+            ["BSW / MCAL", "전원 회로 (PMIC)", "spi", "와치독 서비스", ["와치독 트리거"]],
+            ["BSW / MCAL", "하드웨어 안전 차단 경로 (Shut-off Path)", "digital", "차단 요청", ["차단 요청"]],
+            ["통신·진단 SW", "토크·위치 제어 SW", "sw", "검증된 목표값", ["목표 토크", "차량 상태 신호"]],
+            ["열 모델·보호 SW", "토크·위치 제어 SW", "sw", "출력 제한값", ["최대 허용 토크"]],
+            ["토크·위치 제어 SW", "기능 안전 감시 SW", "sw", "지령·실측 교차 검증", ["지령 토크", "추정 토크"]],
+            ["토크·위치 제어 SW", "BSW / MCAL", "sw", "구동 듀티 요청", ["PWM 듀티"]],
+            ["기능 안전 감시 SW", "BSW / MCAL", "sw", "안전 상태 트리거", ["게이트 차단 요청"]],
+            ["모드·전원 관리 SW", "토크·위치 제어 SW", "sw", "운용 상태", ["운용 상태", "토크 제한 사유"]],
+            ["통신·진단 SW", "BSW / MCAL", "sw", "통신 스택", ["PDU 송수신"]],
+            # used only where the project has no SW elements (older element sets)
+            ["통신 트랜시버", "제어기 MCU", "can", "차량 통신", ["CAN-FD Rx/Tx"], "no_sw"],
+            ["제어기 MCU", "구동 드라이버", "pwm", "구동 지령", ["PWM", "게이트 인에이블"], "no_sw"],
+            ["구동 드라이버", "액추에이터 및 센서", "mech", "모터 상 출력", ["U", "V", "W"], "no_sw"],
+            ["액추에이터 및 센서", "제어기 MCU", "analog", "위치·전류·온도 피드백", ["위치", "상전류", "온도"], "no_sw"],
+            ["제어기 MCU", "하드웨어 안전 차단 경로 (Shut-off Path)", "digital", "차단 지령·와치독", ["차단 요청", "와치독"], "no_sw"],
         ],
+        # A first sequence over those elements: the control loop and the reaction to a safety violation. A skeleton
+        # without figures — created once, when every element it names exists and no sequence has been written yet.
+        "scenario": {"title": "제어 루프와 고장 반응 (초안)", "lines": [
+            "차량 네트워크 (CAN) -> 통신·진단 SW: 목표값 수신",
+            "통신·진단 SW -> 토크·위치 제어 SW: 검증된 목표값",
+            "loop 제어 주기",
+            "BSW / MCAL -> 토크·위치 제어 SW: 위치·전류 측정값",
+            "토크·위치 제어 SW -> 기능 안전 감시 SW: 지령·실측 값",
+            "alt 정상",
+            "토크·위치 제어 SW -> BSW / MCAL: 구동 듀티 요청",
+            "BSW / MCAL -> 구동 드라이버: PWM 출력",
+            "else 안전 목표 위반 검출",
+            "기능 안전 감시 SW -> BSW / MCAL: 안전 상태 트리거",
+            "BSW / MCAL -> 하드웨어 안전 차단 경로 (Shut-off Path): 차단 요청",
+            "하드웨어 안전 차단 경로 (Shut-off Path) -> 구동 드라이버: 게이트 차단",
+            "end",
+            "end"]},
     },
     # Releases a requirement can be assigned to (SYS.2 / SWE.1 / HWE.1: prioritise per release)
     "releases": ["A-Sample", "B-Sample", "C-Sample", "SOP"],
@@ -161,7 +235,8 @@ DEFAULT_CONFIG: dict = {
                       "트랜시버", "센서 전원", "단락", "접합 온도", "핀", "커넥터 핀", "Shut-off"],
     # Signal classes of interfaces drawn on the block diagram (colour = categorical slot order)
     "signal_classes": {"power": "전원", "pwm": "PWM·게이트", "spi": "SPI·디지털 버스", "can": "CAN / CAN-FD",
-                       "analog": "아날로그 피드백", "digital": "디지털 I/O·고장 신호", "mech": "기계·전력 출력"},
+                       "analog": "아날로그 피드백", "digital": "디지털 I/O·고장 신호", "mech": "기계·전력 출력",
+                       "sw": "SW 데이터 (RTE)"},
     # SWE.2 AUTOSAR components a SWE.1 requirement of a domain is allocated to (derive SWE1 → SWE2)
     "swe2_allocation": {
         "MOT":  [{"name": "SWC_PosCtrl", "layer": "ASW"}, {"name": "CDD_BldcDrv", "layer": "CDD", "if": ["PWM", "전류", "ADC", "GTM", "EVADC", "1ms", "100us"]}],

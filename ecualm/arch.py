@@ -182,8 +182,20 @@ def export_arch(repo: Repo, cfg: dict, canvas: str) -> dict:
 
 # ---------------------------------------------------------------- drawing exports: SVG and Enterprise Architect XMI
 NODE_W, NODE_H = 220, 80
-SC_COLOR = {"can": "#2a78d6", "pwm": "#eb6834", "analog": "#1baf7a", "power": "#b97d00", "digital": "#d2578a", "mech": "#008300", "spi": "#6250d6"}
-SC_DASH = {"power": "", "pwm": "", "spi": "7 4", "can": "2 4", "analog": "10 4 2 4", "digital": "5 3", "mech": ""}
+SC_COLOR = {"can": "#2a78d6", "pwm": "#eb6834", "analog": "#1baf7a", "power": "#b97d00", "digital": "#d2578a", "mech": "#008300", "spi": "#6250d6",
+            "sw": "#66717d"}
+SC_DASH = {"power": "", "pwm": "", "spi": "7 4", "can": "2 4", "analog": "10 4 2 4", "digital": "5 3", "mech": "", "sw": "3 3"}
+LAYERS = {"ext": ("외부 환경 (ECU 경계 밖)", "외부", "#7a8794", "#eef1f4"), "hw": ("ECU 하드웨어", "HW", "#2a78d6", "#eef4fc"),
+          "sw": ("ECU 소프트웨어", "SW", "#1baf7a", "#edf9f4")}
+IF_KIND = {"ext": "외부 인터페이스", "hsi": "HSI (HW-SW)", "sw": "SW 내부", "hw": "HW 내부"}
+
+
+def if_kind(a: dict, b: dict) -> str:
+    """Category of an interface from the layers of its two ends: ext / hsi / sw / hw ('' when a layer is unknown)."""
+    la, lb = a["attrs"].get("layer"), b["attrs"].get("layer")
+    if not la or not lb:
+        return ""
+    return "ext" if "ext" in (la, lb) else "hsi" if la != lb else la
 
 
 def _diagram(repo: Repo, cfg: dict, canvas: str) -> dict:
@@ -226,7 +238,12 @@ def export_svg(repo: Repo, cfg: dict, canvas: str) -> str:
     P, names = D["pos"], cfg.get("signal_classes", {})
     W = max([x + NODE_W for x, _ in P.values()] or [400]) + 60
     top = 56
-    Hh = max([y + NODE_H for _, y in P.values()] or [100]) + top + 70
+    by_id = {b["id"]: b for b in D["blocks"]}
+    crowded = len(D["ifs"]) > 12
+    listing = sorted(D["ifs"], key=lambda e: e["id"]) if crowded else []
+    rows_n = (len(listing) + 1) // 2
+    Hh = max([y + NODE_H for _, y in P.values()] or [100]) + top + 70 + (rows_n * 18 + 34 if listing else 0)
+    W = max(W, 1100) if listing else W
     box = {i: (x, y + top, x + NODE_W, y + top + NODE_H) for i, (x, y) in P.items()}
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{Hh}" viewBox="0 0 {W} {Hh}" role="img" '
            f'font-family="Segoe UI, Malgun Gothic, Apple SD Gothic Neo, Noto Sans KR, sans-serif">',
@@ -236,6 +253,25 @@ def export_svg(repo: Repo, cfg: dict, canvas: str) -> str:
            f'<text x="24" y="32" font-size="17" font-weight="600" fill="#17212b">{esc(cfg["project"])} — {esc(D["name"])} 블록도</text>',
            '<defs>' + "".join(f'<marker id="ar-{k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse">'
                               f'<path d="M0 0L10 5L0 10z" fill="{c}"/></marker>' for k, c in SC_COLOR.items()) + '</defs>']
+    hull: dict = {}
+    for b in D["blocks"]:
+        lay = b["attrs"].get("layer")
+        if lay in LAYERS:
+            x0, y0, x1, y1 = box[b["id"]]
+            h = hull.setdefault(lay, [x0, y0, x1, y1])
+            h[0], h[1], h[2], h[3] = min(h[0], x0), min(h[1], y0), max(h[2], x1), max(h[3], y1)
+    if len(hull) > 1:                  # layer bands and the ECU boundary, behind everything
+        L, Rr = min(h[0] for h in hull.values()) - 22, max(h[2] for h in hull.values()) + 22
+        inner = [hull[k] for k in ("hw", "sw") if k in hull]
+        if inner:
+            t, bt = min(h[1] for h in inner) - 40, max(h[3] for h in inner) + 22
+            out.append(f'<rect x="{L - 10}" y="{t}" width="{Rr - L + 20}" height="{bt - t}" rx="14" fill="none" stroke="#52616f" stroke-width="1.6" stroke-dasharray="9 6"/>'
+                       f'<text x="{Rr + 6}" y="{t + 14}" font-size="12" font-weight="700" text-anchor="end" fill="#52616f">ECU 경계</text>')
+        for k in ("ext", "hw", "sw"):
+            if k in hull:
+                h, (name, _, col, fill) = hull[k], LAYERS[k]
+                out.append(f'<rect x="{L}" y="{h[1] - 30}" width="{Rr - L}" height="{h[3] - h[1] + 44}" rx="12" fill="{fill}" stroke="{col}" stroke-width="1.3"/>'
+                           f'<text x="{L + 12}" y="{h[1] - 12}" font-size="12" font-weight="700" fill="#52616f">{esc(name)}</text>')
     # ---- routing: orthogonal lines that leave a block side at their own port and do not run through other blocks
     def crosses(pts, skip):
         for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
@@ -306,7 +342,7 @@ def export_svg(repo: Repo, cfg: dict, canvas: str) -> str:
             c = SC_COLOR.get(k, "#52616f")
             if k not in used:
                 used.append(k)
-            name = e["title"] + (" (가정)" if e["attrs"].get("assumed") else "")
+            name = e["id"] if crowded else e["title"] + (" (가정)" if e["attrs"].get("assumed") else "")
             sig = ", ".join(e["attrs"].get("signals") or [])
             edges.append(f'<g data-id="{esc(e["id"])}"><title>{esc(e["id"])} {esc(e["title"])} · {esc(names.get(k, k))}{" · " + esc(sig) if sig else ""}</title>'
                          f'<path d="{d}" fill="none" stroke="{c}" stroke-width="2.2" stroke-linejoin="round"'
@@ -329,12 +365,20 @@ def export_svg(repo: Repo, cfg: dict, canvas: str) -> str:
         up = len([1 for lk in repo.links(b["id"]) if lk["src"] == b["id"] and lk["role"] in ("satisfies", "refines", "allocated_to")])
         out.append(f'<g data-id="{esc(b["id"])}"><title>{esc(b["id"])} {esc(b["title"])} · ASIL {esc(asil)} · {esc(b["status"])} · 상위 요구사항 {up}건</title>'
                    f'<rect x="{x}" y="{y}" width="{NODE_W}" height="{NODE_H}" rx="8" fill="#ffffff" stroke="#3b4a5a" stroke-width="1.5"/>'
-                   f'<rect x="{x}" y="{y}" width="5" height="{NODE_H}" rx="2" fill="#7a4fbf"/>'
-                   f'<text x="{x + 14}" y="{y + 21}" font-size="11.5" font-family="Consolas, Menlo, monospace" font-weight="600" fill="#6a3fb0">{esc(b["id"])}</text>'
+                   f'<rect x="{x}" y="{y}" width="5" height="{NODE_H}" rx="2" fill="{LAYERS.get(b["attrs"].get("layer"), ("", "", "#7a4fbf"))[2]}"/>'
+                   + (f'<text x="{x + 14 + len(b["id"]) * 7.4 + 8}" y="{y + 21}" font-size="10.5" font-weight="700" fill="#52616f">{LAYERS[b["attrs"]["layer"]][1]}</text>' if b["attrs"].get("layer") in LAYERS else "")
+                   + f'<text x="{x + 14}" y="{y + 21}" font-size="11.5" font-family="Consolas, Menlo, monospace" font-weight="600" fill="#6a3fb0">{esc(b["id"])}</text>'
                    + (f'<text x="{x + NODE_W - 10}" y="{y + 21}" font-size="11" text-anchor="end" fill="#52616f">ASIL {esc(asil)}</text>' if asil != "QM" else "")
                    + "".join(f'<text x="{x + 14}" y="{y + 43 + 17 * n}" font-size="13.5" font-weight="600" fill="#17212b">{esc(t)}</text>'
                              for n, t in enumerate(_wrap(b["title"]))) + '</g>')
     out += labels
+    if listing:                        # crowded diagram: lines carry IDs, the names are listed underneath
+        y0 = Hh - 44 - rows_n * 18
+        out.append(f'<text x="24" y="{y0 - 8}" font-size="12" font-weight="700" fill="#17212b">인터페이스</text>')
+        for n, e in enumerate(listing):
+            kind = IF_KIND.get(if_kind(by_id[e["attrs"]["from"]], by_id[e["attrs"]["to"]]), "")
+            txt = f'{e["id"]}  {e["title"]}' + (f" · {kind}" if kind else "") + (" · 가정" if e["attrs"].get("assumed") else "")
+            out.append(f'<text x="{24 + (n // rows_n) * (W - 48) // 2}" y="{y0 + 10 + (n % rows_n) * 18}" font-size="11.5" fill="#17212b">{esc(txt)}</text>')
     lx = 24
     for k in used:
         c = SC_COLOR.get(k, "#52616f")
@@ -376,7 +420,7 @@ def export_ea_xmi(repo: Repo, cfg: dict, canvas: str) -> str:
         tags = {"ALM_ID": b["id"], "ASIL": b["attrs"].get("asil") or "QM", "ALM_Status": b["status"], "ALM_Version": str(b["version"]),
                 "Domain": b["domain"]}
         o.append(f'<element xmi:idref="{g}" xmi:type="uml:Component" name={q(b["title"])} scope="public"><model package="{pk}" ea_eleType="element"/>'
-                 f'<properties documentation={q(b["text"] or "")} isSpecification="false" sType="Component" nType="0" scope="public" alias={q(b["id"])} stereotype="block"/>'
+                 f'<properties documentation={q(b["text"] or "")} isSpecification="false" sType="Component" nType="0" scope="public" alias={q(b["id"])} stereotype={q({"ext": "external", "hw": "hardware", "sw": "software"}.get(b["attrs"].get("layer"), "block"))}/>'
                  '<tags>' + "".join(f'<tag xmi:id="{gid(b["id"] + "/t/" + k)}" name={q(k)} value={q(v)} modelElement="{g}"/>' for k, v in tags.items())
                  + '</tags></element>')
     o += ['</elements>', '<connectors>']

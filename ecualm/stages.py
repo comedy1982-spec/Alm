@@ -14,6 +14,7 @@ import re
 from collections import defaultdict
 
 from .classify import Analyzer, quantities
+from . import ops
 from .db import Repo
 from .importer import REQ_TYPES, fingerprint
 from .ops import _fmt
@@ -338,9 +339,8 @@ def derive(repo: Repo, cfg: dict, src_stage: str, dst_stage: str, ids: list[str]
                     repo.add_link(it["id"], "uses", h["id"], state="proposed", note="signal match")
 
         elif pair == ("SYS2", "SYS3"):
-            names = cfg["sys3_allocation"].get(dom, cfg["sys3_allocation"]["GEN"])
-            for name in names:
-                el = element("SYS3", name, dom, s, {"element_kind": "system element"})
+            for name in sys3_targets(cfg, s, dom):
+                el = element("SYS3", name, dom, s, {"element_kind": "system element", "layer": sys3_layer(cfg, name)})
                 if not any(l["src"] == el["id"] and l["dst"] == s["id"] for l in repo.links(s["id"])):
                     repo.add_link(el["id"], "satisfies", s["id"]); linked.append((el["id"], s["id"]))
             for h in repo.items(type_="HSI"):
@@ -362,7 +362,7 @@ def derive(repo: Repo, cfg: dict, src_stage: str, dst_stage: str, ids: list[str]
                     repo.add_link(it["id"], "uses", h["id"], state="proposed", note="signal match")
 
         elif pair == ("SYS3", "HWE2"):
-            if s["type"] != "SYS3" or not _hw_block_name(s["title"]):
+            if s["type"] != "SYS3" or not _hw_block_name(s["title"]) or s["attrs"].get("layer") in ("ext", "sw"):
                 skipped.append(s["id"]); continue
             el = element("HWE2", s["title"], dom, s, _block_attrs(s["title"]))
             if not any(l["src"] == el["id"] and l["dst"] == s["id"] for l in repo.links(s["id"])):
@@ -421,8 +421,88 @@ def derive(repo: Repo, cfg: dict, src_stage: str, dst_stage: str, ids: list[str]
         from . import sys3_tables
         out["tables"] = sys3_tables.apply(repo, cfg, user)      # connector, states, parts, mechanisms stated in document tables
         out["diagram"] = sys3_diagram(repo, cfg, user)
+        out["elements"] = sys3_finish(repo, cfg, user)
     repo.commit()
     return out
+
+
+def sys3_layer(cfg: dict, name: str) -> str:
+    """ext (outside the ECU boundary) / hw / sw of a system element name."""
+    if any(e["name"] == name for e in cfg.get("sys3_sw_elements") or []):
+        return "sw"
+    return (cfg.get("sys3_elements") or {}).get(name, {}).get("layer") or ("sw" if not _hw_block_name(name) and "기구" not in name and "하우징" not in name else "hw")
+
+
+def sys3_targets(cfg: dict, s: dict, dom: str) -> list[str]:
+    """System elements a SYS.2 requirement is allocated to, judged by what the sentence says: the SW element whose
+    keywords it mentions most (else the one that lists its domain) and the HW elements whose keywords it mentions.
+    Without configured SW elements the whole domain goes to the elements of `sys3_allocation`, as before."""
+    old = cfg["sys3_allocation"].get(dom, cfg["sys3_allocation"]["GEN"])
+    sw = cfg.get("sys3_sw_elements") or []
+    if not sw:
+        return old
+    text = s["text"].lower()
+    disc = (s["attrs"].get("discipline") or "").upper()
+    out = []
+    if disc not in ("HW", "MECH") and dom not in ("ENV", "MECH"):
+        hits = [(sum(1 for k in e.get("keywords", []) if k.lower() in text), e["name"]) for e in sw]
+        best = max(h for h, _ in hits)
+        if best:
+            out += [n for h, n in hits if h == best][:2]
+        else:
+            out.append(next((e["name"] for e in sw if dom in e.get("domains", [])), sw[0]["name"]))
+    hw = [n for n, ks in (cfg.get("sys3_hw_keywords") or {}).items() if any(k.lower() in text for k in ks)]
+    if not hw and (disc in ("HW", "MECH") or dom in ("ENV", "MECH") or not out):
+        hw = [n for n in old if sys3_layer(cfg, n) != "sw"][:1]
+    return list(dict.fromkeys(out + hw)) or old[:1]
+
+
+_ASIL = {"": 0, "QM": 0, "A": 1, "B": 2, "C": 3, "D": 4}
+
+
+def sys3_finish(repo: Repo, cfg: dict, user: str = "derive") -> dict:
+    """Fill what derivation can know about each element and nobody wrote yet: its layer, a responsibility sentence,
+    the highest ASIL of the requirements allocated to it, and the timing figures those requirements state."""
+    from .classify import quantities
+    conf = dict(cfg.get("sys3_elements") or {})
+    for e in cfg.get("sys3_sw_elements") or []:
+        conf[e["name"]] = {"layer": "sw", "role": e.get("role", "")}
+    rep = {"layer": 0, "role": 0, "asil": 0, "timing": 0}
+    for el in repo.items(type_="SYS3"):
+        if el["status"] == "deleted":
+            continue
+        at, c = dict(el["attrs"]), conf.get(el["title"], {})
+        ch = False
+        if not at.get("layer"):
+            at["layer"] = sys3_layer(cfg, el["title"]); rep["layer"] += 1; ch = True
+        reqs = [repo.get(l["dst"]) for l in repo.links(el["id"]) if l["src"] == el["id"] and l["role"] == "satisfies"]
+        reqs = [r for r in reqs if r and r["type"] == "SYS2" and r["status"] != "deleted"]
+        if not at.get("asil") or (at.get("asil") == "QM" and at.get("asil_auto", True)):
+            top = max((r["attrs"].get("asil") or "" for r in reqs), key=lambda a: _ASIL.get(str(a).strip().upper()[:1] if str(a).strip().upper() != "QM" else "QM", 0), default="")
+            if top and top != at.get("asil"):
+                at["asil"], at["asil_auto"] = top, True; rep["asil"] += 1; ch = True
+        if not at.get("timing") and reqs:
+            cyc, lim = [], []
+            for r in reqs:
+                for qv in quantities(r["text"]):
+                    if not re.search(r"(?<![A-Za-zµ])(µs|us|ms|s|Hz|kHz)$", qv["raw"].strip()):
+                        continue
+                    ctx = r["text"][max(0, r["text"].find(qv["raw"]) - 12): r["text"].find(qv["raw"]) + len(qv["raw"]) + 8]
+                    tgt = cyc if re.search(r"주기|마다|Hz", ctx) else lim if re.search(r"이내|이하|미만|동안|지속", ctx) else None
+                    if tgt is not None and not any(x[0] == qv["raw"] for x in tgt):
+                        tgt.append((qv["raw"], r["id"]))
+            parts = []
+            if cyc:
+                parts.append("주기 " + ", ".join(f"{v} ({i})" for v, i in cyc[:4]))
+            if lim:
+                parts.append("시간 제약 " + ", ".join(f"{v} ({i})" for v, i in lim[:5]))
+            if parts:
+                at["timing"], at["timing_auto"] = "; ".join(parts), True; rep["timing"] += 1; ch = True
+        if ch:
+            repo.update(el["id"], {"attrs": at}, bump_version=False)
+        if c.get("role") and (el["text"] or "").strip() in ("", el["title"]):
+            ops.edit_item(repo, cfg, el["id"], text=c["role"], user=user, suspect=False, gate=False); rep["role"] += 1
+    return rep
 
 
 def sys3_diagram(repo: Repo, cfg: dict, user: str = "derive") -> dict:
@@ -440,26 +520,45 @@ def sys3_diagram(repo: Repo, cfg: dict, user: str = "derive") -> dict:
             continue
         cell = (d.get("layout") or {}).get(name)
         if not cell:
-            cell, free = [free % 4, 3 + free // 4], free + 1
-        pos[it["id"]] = {"x": 40 + int(cell[0]) * 280, "y": 40 + int(cell[1]) * 180}
+            cell, free = [free % 4, 5 + free // 4], free + 1
+        gap = {"ext": 0, "hw": 60, "sw": 120}.get(it["attrs"].get("layer") or sys3_layer(cfg, name), 60)   # room for the layer bands
+        pos[it["id"]] = {"x": 50 + int(cell[0]) * 270, "y": 60 + int(cell[1]) * 140 + gap}
         placed += 1
     if pos:
         arch.set_layout(repo, pos)
-    have = {frozenset((i["attrs"].get("from"), i["attrs"].get("to"))) for i in repo.items(type_="IF")
-            if i["status"] != "deleted" and i["attrs"].get("canvas") == "SYS3"}
+    cur = [i for i in repo.items(type_="IF") if i["status"] != "deleted" and i["attrs"].get("canvas") == "SYS3"]
+    # a pair somebody (or a document table) already connected is left alone; default lines only repeat by their own name
+    have = {frozenset((i["attrs"].get("from"), i["attrs"].get("to"))) for i in cur if not i["attrs"].get("default")}
+    named = {(frozenset((i["attrs"].get("from"), i["attrs"].get("to"))), i["title"]) for i in cur}
     made = []
+    has_sw = any((i["attrs"].get("layer") or sys3_layer(cfg, t)) == "sw" for t, i in blocks.items())
     for row in d.get("interfaces") or []:
         a, b, cls, name = row[0], row[1], row[2], row[3]
-        if a not in blocks or b not in blocks or frozenset((blocks[a]["id"], blocks[b]["id"])) in have:
+        if len(row) > 5 and row[5] == "no_sw" and has_sw:
+            continue
+        pair = frozenset((blocks[a]["id"], blocks[b]["id"])) if a in blocks and b in blocks else None
+        if not pair or pair in have or (pair, name) in named:
             continue
         if cls not in cfg.get("signal_classes", {}):
             continue
         it = arch.create_interface(repo, cfg, "SYS3", blocks[a]["id"], blocks[b]["id"], name, cls, list(row[4]) if len(row) > 4 else [], user=user)
-        at = dict(it["attrs"]); at["assumed"] = True
+        at = dict(it["attrs"]); at["assumed"] = at["default"] = True
         repo.update(it["id"], {"attrs": at}, bump_version=False)
-        have.add(frozenset((blocks[a]["id"], blocks[b]["id"])))
+        named.add((pair, name))
         made.append(it["id"])
-    return {"placed": placed, "interfaces": made}
+    out = {"placed": placed, "interfaces": made}
+    sc = d.get("scenario") or {}
+    if sc.get("lines"):
+        from . import dynamic
+        names = {x.strip() for ln in sc["lines"] if "->" in ln for x in re.split(r"->|:", ln)[:2]}
+        have_seq = any(x["kind"] == "sequence" for x in dynamic.scenarios(repo, cfg, "SYS3")["scenarios"])
+        if not have_seq and names <= set(blocks):
+            safe = [i["id"] for i in repo.items(type_="SYS2") if i["status"] != "deleted" and i["domain"] == "SAFE"][:6]
+            row = dynamic.save(repo, cfg, {"canvas": "SYS3", "kind": "sequence", "title": sc.get("title", "제어 루프와 고장 반응 (초안)"),
+                                           "script": "\n".join(sc["lines"]), "reqs": safe,
+                                           "note": "기본 구성으로 만든 뼈대입니다. 주기, 단계별 시간([+10 ms]), 한도(budget FTTI 200 ms)와 조건을 요구사항에 맞게 채우세요."}, user)
+            out["scenario"] = row["id"]
+    return out
 
 
 def _hw_relevant(an: Analyzer, cfg: dict, s: dict, dom: str) -> bool:
