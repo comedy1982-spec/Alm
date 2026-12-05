@@ -1095,6 +1095,30 @@ def test_sys3_block_diagram():
         again = sys3_diagram(repo, cfg)                         # nothing is redrawn or moved back
         assert again == {"placed": 0, "interfaces": []} and repo.get(moved)["attrs"]["canvas_layout"] == {"x": 777, "y": 55}
         assert derive(repo, cfg, "SYS2", "SYS3")["diagram"]["interfaces"] == []
+        # exports: a standalone SVG drawing and XMI 2.1 for Sparx Enterprise Architect
+        import xml.etree.ElementTree as ET
+        svg = arch.export_svg(repo, cfg, "SYS3")
+        t = ET.fromstring(svg)
+        ns = "{http://www.w3.org/2000/svg}"
+        gs = [g.get("data-id") for g in t.iter(ns + "g") if g.get("data-id")]
+        assert set(gs) == set(b["id"] for b in blocks.values()) | {i["id"] for i in ifs}
+        assert "제어기 MCU" in svg and "(가정)" in svg and 'stroke-dasharray="2 4"' in svg and "<script" not in svg
+        x = arch.export_ea_xmi(repo, cfg, "SYS3")
+        X = ET.fromstring(x)
+        U, XM = "{http://schema.omg.org/spec/UML/2.1}", "{http://schema.omg.org/spec/XMI/2.1}"
+        pe = list(X.find(U + "Model").iter("packagedElement"))
+        comp = [e for e in pe if e.get(XM + "type") == "uml:Component"]
+        flow = [e for e in pe if e.get(XM + "type") == "uml:InformationFlow"]
+        assert len(comp) == len(blocks) and len(flow) == len(ifs) and X.get(XM + "version") == "2.1"
+        cid = {e.get(XM + "id") for e in comp}
+        assert all(f.find("informationSource").get(XM + "idref") in cid and f.find("informationTarget").get(XM + "idref") in cid for f in flow)
+        ext = X.find(XM + "Extension")
+        assert ext.get("extender") == "Enterprise Architect"
+        geo = [e.get("geometry") for e in ext.find("diagrams").iter("element")]
+        assert len(geo) == len(blocks) and "Left=777;Top=55;Right=997;Bottom=135;" in geo
+        assert {e.get("subject") for e in ext.find("diagrams").iter("element")} == cid
+        assert any(tg.get("name") == "ALM_ID" and tg.get("value") == moved for tg in ext.iter("tag"))
+        assert x == arch.export_ea_xmi(repo, cfg, "SYS3")          # stable IDs: importing again updates instead of duplicating
         repo.con.close()
 
 

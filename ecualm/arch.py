@@ -180,6 +180,229 @@ def export_arch(repo: Repo, cfg: dict, canvas: str) -> dict:
                             "signal_class": i["attrs"].get("signal_class"), "signals": i["attrs"].get("signals", [])} for i in ifs]}
 
 
+# ---------------------------------------------------------------- drawing exports: SVG and Enterprise Architect XMI
+NODE_W, NODE_H = 220, 80
+SC_COLOR = {"can": "#2a78d6", "pwm": "#eb6834", "analog": "#1baf7a", "power": "#b97d00", "digital": "#d2578a", "mech": "#008300", "spi": "#6250d6"}
+SC_DASH = {"power": "", "pwm": "", "spi": "7 4", "can": "2 4", "analog": "10 4 2 4", "digital": "5 3", "mech": ""}
+
+
+def _diagram(repo: Repo, cfg: dict, canvas: str) -> dict:
+    """Blocks with a position (unplaced ones are put on a grid below) and the interfaces between them."""
+    typ = _block_type(canvas)
+    blocks = [i for i in repo.items(type_=typ) if i["status"] != "deleted"]
+    ids = {b["id"] for b in blocks}
+    ifs = [i for i in repo.items(type_="IF") if i["status"] != "deleted" and i["attrs"].get("canvas") == canvas
+           and i["attrs"].get("from") in ids and i["attrs"].get("to") in ids]
+    pos, free = {}, 0
+    low = max([(b["attrs"].get("canvas_layout") or {}).get("y", 0) + NODE_H + 60 for b in blocks] or [40])
+    for b in blocks:
+        lay = b["attrs"].get("canvas_layout")
+        if lay:
+            pos[b["id"]] = (int(lay.get("x", 40)), int(lay.get("y", 40)))
+        else:
+            pos[b["id"]], free = (40 + (free % 4) * 280, low + (free // 4) * 140), free + 1
+    st = next((x for x in cfg["stages"] if x["id"] == canvas), {})
+    return {"blocks": blocks, "ifs": ifs, "pos": pos, "name": f"{st.get('aspice', canvas)} {st.get('name', '')}".strip()}
+
+
+def _wrap(t: str, width: float = 196) -> list[str]:
+    """Up to two lines that fit a block (Korean glyphs are about twice as wide as Latin ones)."""
+    lines, cur, w = [], "", 0.0
+    for ch in t:
+        cw = 12.5 if ord(ch) > 0x1100 else 7.2
+        if w + cw > width and cur:
+            lines.append(cur); cur, w = "", 0.0
+        cur += ch; w += cw
+    lines.append(cur)
+    if len(lines) > 2:
+        lines = [lines[0], lines[1][:-1] + "…"]
+    return lines
+
+
+def export_svg(repo: Repo, cfg: dict, canvas: str) -> str:
+    """The block diagram as a standalone SVG file (opens in a browser, Visio, PowerPoint, Inkscape, draw.io)."""
+    from xml.sax.saxutils import escape as esc
+    D = _diagram(repo, cfg, canvas)
+    P, names = D["pos"], cfg.get("signal_classes", {})
+    W = max([x + NODE_W for x, _ in P.values()] or [400]) + 60
+    top = 56
+    Hh = max([y + NODE_H for _, y in P.values()] or [100]) + top + 70
+    box = {i: (x, y + top, x + NODE_W, y + top + NODE_H) for i, (x, y) in P.items()}
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{Hh}" viewBox="0 0 {W} {Hh}" role="img" '
+           f'font-family="Segoe UI, Malgun Gothic, Apple SD Gothic Neo, Noto Sans KR, sans-serif">',
+           f'<title>{esc(cfg["project"])} — {esc(D["name"])} 블록도</title>',
+           f'<desc>블록 {len(D["blocks"])}개, 인터페이스 {len(D["ifs"])}개. ECU-ALM 에서 내보냄.</desc>',
+           f'<rect width="{W}" height="{Hh}" fill="#ffffff"/>',
+           f'<text x="24" y="32" font-size="17" font-weight="600" fill="#17212b">{esc(cfg["project"])} — {esc(D["name"])} 블록도</text>',
+           '<defs>' + "".join(f'<marker id="ar-{k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse">'
+                              f'<path d="M0 0L10 5L0 10z" fill="{c}"/></marker>' for k, c in SC_COLOR.items()) + '</defs>']
+    # ---- routing: orthogonal lines that leave a block side at their own port and do not run through other blocks
+    def crosses(pts, skip):
+        for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+            lo_x, hi_x, lo_y, hi_y = min(x1, x2), max(x1, x2), min(y1, y2), max(y1, y2)
+            for i, r in box.items():
+                if i not in skip and lo_x < r[2] - 2 and hi_x > r[0] + 2 and lo_y < r[3] - 2 and hi_y > r[1] + 2:
+                    return True
+        return False
+
+    def path(kind, a, b, pa=0.0, pb=0.0, lane=0):
+        acx, acy, bcx, bcy = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        if kind == "h":
+            x1, x2 = (a[2], b[0]) if bcx > acx else (a[0], b[2])
+            mx = (x1 + x2) / 2 + lane * 12
+            return [(x1, acy + pa), (mx, acy + pa), (mx, bcy + pb), (x2, bcy + pb)]
+        if kind == "v":
+            y1, y2 = (a[3], b[1]) if bcy > acy else (a[1], b[3])
+            my = (y1 + y2) / 2 + lane * 12
+            return [(acx + pa, y1), (acx + pa, my), (bcx + pb, my), (bcx + pb, y2)]
+        if kind == "top":
+            y0 = min(a[1], b[1]) - 30 - lane * 14
+            return [(acx + pa, a[1]), (acx + pa, y0), (bcx + pb, y0), (bcx + pb, b[1])]
+        y0 = max(a[3], b[3]) + 30 + lane * 14
+        return [(acx + pa, a[3]), (acx + pa, y0), (bcx + pb, y0), (bcx + pb, b[3])]
+
+    def sides(kind, a, b):
+        if kind == "h":
+            return ("r", "l") if (b[0] + b[2]) > (a[0] + a[2]) else ("l", "r")
+        if kind == "v":
+            return ("b", "t") if (b[1] + b[3]) > (a[1] + a[3]) else ("t", "b")
+        return ("t", "t") if kind == "top" else ("b", "b")
+
+    plan, ports, lanes = [], {}, {"top": 0, "bot": 0}
+    for e in D["ifs"]:
+        fa, ta = e["attrs"]["from"], e["attrs"]["to"]
+        a, b = box[fa], box[ta]
+        dx, dy = (b[0] + b[2] - a[0] - a[2]) / 2, (b[1] + b[3] - a[1] - a[3]) / 2
+        ok_h = (b[0] - a[2] if dx > 0 else a[0] - b[2]) >= 24
+        ok_v = (b[1] - a[3] if dy > 0 else a[1] - b[3]) >= 24
+        order = [k for k, ok in ((("h", ok_h), ("v", ok_v)) if abs(dx) >= abs(dy) * 0.8 else (("v", ok_v), ("h", ok_h))) if ok] + ["top", "bot"]
+        kind = next((k for k in order if not crosses(path(k, a, b), (fa, ta))), order[0])
+        lane = 0
+        if kind in lanes:
+            lane, lanes[kind] = lanes[kind], lanes[kind] + 1
+        sa, sb = sides(kind, a, b)
+        plan.append([e, kind, lane, sa, sb])
+        ports.setdefault((fa, sa), []).append((((b[1] + b[3]) if sa in "lr" else (b[0] + b[2])), e["id"]))
+        ports.setdefault((ta, sb), []).append((((a[1] + a[3]) if sb in "lr" else (a[0] + a[2])), e["id"]))
+
+    def port(block, side, eid):
+        lst = sorted(ports[(block, side)])
+        n, i = len(lst), [x[1] for x in sorted(ports[(block, side)])].index(eid)
+        span = (NODE_H if side in "lr" else NODE_W) - 28
+        return (i - (n - 1) / 2) * min(22.0, span / max(1, n))
+
+    edges, labels, used, taken = [], [], [], []
+    seen_mid: dict = {}
+    for e, kind, lane, sa, sb in plan:
+            fa, ta = e["attrs"]["from"], e["attrs"]["to"]
+            if kind in ("h", "v"):          # parallel lines between the same columns / rows get their own turning lane
+                key = (kind, round(((box[fa][2] + box[ta][0]) if kind == "h" else (box[fa][3] + box[ta][1])) / 40))
+                lane = seen_mid.get(key, 0)
+                seen_mid[key] = lane + 1
+                lane = (lane + 1) // 2 * (1 if lane % 2 else -1)
+            pts = path(kind, box[fa], box[ta], port(fa, sa, e["id"]), port(ta, sb, e["id"]), lane)
+            d = "M" + " L".join(f"{x:.1f} {y:.1f}" for x, y in pts)
+            k = e["attrs"].get("signal_class") or "digital"
+            c = SC_COLOR.get(k, "#52616f")
+            if k not in used:
+                used.append(k)
+            name = e["title"] + (" (가정)" if e["attrs"].get("assumed") else "")
+            sig = ", ".join(e["attrs"].get("signals") or [])
+            edges.append(f'<g data-id="{esc(e["id"])}"><title>{esc(e["id"])} {esc(e["title"])} · {esc(names.get(k, k))}{" · " + esc(sig) if sig else ""}</title>'
+                         f'<path d="{d}" fill="none" stroke="{c}" stroke-width="2.2" stroke-linejoin="round"'
+                         + (f' stroke-dasharray="{SC_DASH[k]}"' if SC_DASH.get(k) else "") + f' marker-end="url(#ar-{k if k in SC_COLOR else "digital"})"/></g>')
+            tw = sum(12 if ord(ch) > 0x1100 else 6.6 for ch in name) + 14
+            # the label sits on the longest stretch of the line, moved aside until it covers no block and no other label
+            segs = sorted(zip(pts, pts[1:]), key=lambda sg: -(abs(sg[0][0] - sg[1][0]) + abs(sg[0][1] - sg[1][1])))
+            cands = [((p0[0] + p1[0]) / 2 + ox, (p0[1] + p1[1]) / 2 + oy) for p0, p1 in segs
+                     for ox, oy in ((0, 0), (0, -22), (0, 22), (0, -44), (0, 44), (-tw / 2 - 8, 0), (tw / 2 + 8, 0), (0, -66), (0, 66))]
+            free = lambda cx, cy: not any(cx - tw / 2 < r[2] + 4 and cx + tw / 2 > r[0] - 4 and cy - 10 < r[3] + 4 and cy + 10 > r[1] - 4
+                                          for r in list(box.values()) + taken)
+            lx, ly = next(((cx, cy) for cx, cy in cands if free(cx, cy) and cx - tw / 2 > 4), cands[0])
+            taken.append((lx - tw / 2, ly - 10, lx + tw / 2, ly + 10))
+            labels.append(f'<g><rect x="{lx - tw / 2:.1f}" y="{ly - 10:.1f}" width="{tw:.1f}" height="20" rx="4" fill="#ffffff" stroke="{c}" stroke-width="1"/>'
+                          f'<text x="{lx:.1f}" y="{ly + 4:.1f}" font-size="11.5" text-anchor="middle" fill="#17212b">{esc(name)}</text></g>')
+    out += edges
+    for b in D["blocks"]:
+        x, y, _, _ = box[b["id"]]
+        asil = b["attrs"].get("asil") or "QM"
+        up = len([1 for lk in repo.links(b["id"]) if lk["src"] == b["id"] and lk["role"] in ("satisfies", "refines", "allocated_to")])
+        out.append(f'<g data-id="{esc(b["id"])}"><title>{esc(b["id"])} {esc(b["title"])} · ASIL {esc(asil)} · {esc(b["status"])} · 상위 요구사항 {up}건</title>'
+                   f'<rect x="{x}" y="{y}" width="{NODE_W}" height="{NODE_H}" rx="8" fill="#ffffff" stroke="#3b4a5a" stroke-width="1.5"/>'
+                   f'<rect x="{x}" y="{y}" width="5" height="{NODE_H}" rx="2" fill="#7a4fbf"/>'
+                   f'<text x="{x + 14}" y="{y + 21}" font-size="11.5" font-family="Consolas, Menlo, monospace" font-weight="600" fill="#6a3fb0">{esc(b["id"])}</text>'
+                   + (f'<text x="{x + NODE_W - 10}" y="{y + 21}" font-size="11" text-anchor="end" fill="#52616f">ASIL {esc(asil)}</text>' if asil != "QM" else "")
+                   + "".join(f'<text x="{x + 14}" y="{y + 43 + 17 * n}" font-size="13.5" font-weight="600" fill="#17212b">{esc(t)}</text>'
+                             for n, t in enumerate(_wrap(b["title"]))) + '</g>')
+    out += labels
+    lx = 24
+    for k in used:
+        c = SC_COLOR.get(k, "#52616f")
+        t = names.get(k, k)
+        out.append(f'<line x1="{lx}" y1="{Hh - 26}" x2="{lx + 30}" y2="{Hh - 26}" stroke="{c}" stroke-width="2.2"'
+                   + (f' stroke-dasharray="{SC_DASH[k]}"' if SC_DASH.get(k) else "") + f'/><text x="{lx + 36}" y="{Hh - 22}" font-size="11.5" fill="#52616f">{esc(t)}</text>')
+        lx += 36 + sum(12 if ord(ch) > 0x1100 else 6.6 for ch in t) + 22
+    out.append("</svg>")
+    return "\n".join(out)
+
+
+def export_ea_xmi(repo: Repo, cfg: dict, canvas: str) -> str:
+    """The block diagram as UML 2.1 / XMI 2.1 in the dialect Sparx Enterprise Architect imports (Import Package from XMI):
+    one package with a Component per block, an InformationFlow per interface, the ALM attributes as tagged values, and
+    a component diagram with the block positions in EA's extension section. GUIDs derive from project and item ID, so
+    exporting again updates the same elements instead of duplicating them."""
+    import uuid
+    from xml.sax.saxutils import quoteattr as q
+    D = _diagram(repo, cfg, canvas)
+    ns = uuid.uuid5(uuid.NAMESPACE_URL, "ecu-alm/" + cfg["project"] + "/" + canvas)
+    gid = lambda key, pre="EAID_": pre + str(uuid.uuid5(ns, key)).upper().replace("-", "_")
+    pk, dg = gid("package", "EAPK_"), gid("diagram")
+    names = cfg.get("signal_classes", {})
+    title = f"{cfg['project']} — {D['name']}"
+    o = ['<?xml version="1.0" encoding="UTF-8"?>',
+         '<xmi:XMI xmi:version="2.1" xmlns:uml="http://schema.omg.org/spec/UML/2.1" xmlns:xmi="http://schema.omg.org/spec/XMI/2.1">',
+         '<xmi:Documentation exporter="Enterprise Architect" exporterVersion="6.5"/>',
+         '<uml:Model xmi:type="uml:Model" name="EA_Model" visibility="public">',
+         f'<packagedElement xmi:type="uml:Package" xmi:id="{pk}" name={q(title)} visibility="public">']
+    for b in D["blocks"]:
+        o.append(f'<packagedElement xmi:type="uml:Component" xmi:id="{gid(b["id"])}" name={q(b["title"])} visibility="public">'
+                 f'<ownedComment xmi:type="uml:Comment" xmi:id="{gid(b["id"] + "/c")}" body={q(b["text"] or b["title"])}/></packagedElement>')
+    for e in D["ifs"]:
+        o.append(f'<packagedElement xmi:type="uml:InformationFlow" xmi:id="{gid(e["id"])}" name={q(e["title"])} visibility="public">'
+                 f'<informationSource xmi:idref="{gid(e["attrs"]["from"])}"/><informationTarget xmi:idref="{gid(e["attrs"]["to"])}"/></packagedElement>')
+    o += ['</packagedElement>', '</uml:Model>', '<xmi:Extension extender="Enterprise Architect" extenderID="6.5">', '<elements>']
+    for b in D["blocks"]:
+        g = gid(b["id"])
+        tags = {"ALM_ID": b["id"], "ASIL": b["attrs"].get("asil") or "QM", "ALM_Status": b["status"], "ALM_Version": str(b["version"]),
+                "Domain": b["domain"]}
+        o.append(f'<element xmi:idref="{g}" xmi:type="uml:Component" name={q(b["title"])} scope="public"><model package="{pk}" ea_eleType="element"/>'
+                 f'<properties documentation={q(b["text"] or "")} isSpecification="false" sType="Component" nType="0" scope="public" alias={q(b["id"])} stereotype="block"/>'
+                 '<tags>' + "".join(f'<tag xmi:id="{gid(b["id"] + "/t/" + k)}" name={q(k)} value={q(v)} modelElement="{g}"/>' for k, v in tags.items())
+                 + '</tags></element>')
+    o += ['</elements>', '<connectors>']
+    by = {b["id"]: b for b in D["blocks"]}
+    for e in D["ifs"]:
+        a, b = by[e["attrs"]["from"]], by[e["attrs"]["to"]]
+        k = e["attrs"].get("signal_class") or ""
+        sig = ", ".join(e["attrs"].get("signals") or [])
+        g = gid(e["id"])
+        notes = " · ".join(x for x in (e["id"], names.get(k, k), sig, "가정 인터페이스 — 검토 필요" if e["attrs"].get("assumed") else "") if x)
+        o.append(f'<connector xmi:idref="{g}"><source xmi:idref="{gid(a["id"])}"><model type="Component" name={q(a["title"])}/></source>'
+                 f'<target xmi:idref="{gid(b["id"])}"><model type="Component" name={q(b["title"])}/></target>'
+                 f'<properties ea_type="InformationFlow" direction="Source -&gt; Destination" stereotype={q(k)}/>'
+                 f'<documentation value={q(notes)}/><labels mt={q(e["title"])}/>'
+                 '<tags>' + "".join(f'<tag xmi:id="{gid(e["id"] + "/t/" + n)}" name={q(n)} value={q(v)} modelElement="{g}"/>'
+                                    for n, v in (("ALM_ID", e["id"]), ("SignalClass", k), ("Signals", sig)) if v) + '</tags></connector>')
+    o += ['</connectors>', '<diagrams>',
+          f'<diagram xmi:id="{dg}"><model package="{pk}" localID="1" owner="{pk}"/>'
+          f'<properties name={q(D["name"] + " 블록도")} type="Component"/><project author="ECU-ALM" version="1.0"/><elements>']
+    for n, b in enumerate(D["blocks"], 1):
+        x, y = D["pos"][b["id"]]
+        o.append(f'<element geometry="Left={x};Top={y};Right={x + NODE_W};Bottom={y + NODE_H};" subject="{gid(b["id"])}" seqno="{n}" style=""/>')
+    o += ['</elements></diagram>', '</diagrams>', '</xmi:Extension>', '</xmi:XMI>']
+    return "\n".join(o)
+
+
 def import_arch(repo: Repo, cfg: dict, data: dict, user: str = "arch") -> dict:
     canvas = data.get("canvas", "HWE2")
     typ = _block_type(canvas)

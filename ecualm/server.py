@@ -503,6 +503,14 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                     iid = urllib.parse.unquote(path[len("/api/artifact/"):])
                     with LOCK:
                         return self._send(200, arch.artifact_json(repo, self.cfg, iid))
+                if path.startswith("/api/arch/") and path.endswith((".svg", ".xmi")):
+                    sid, kind = path[len("/api/arch/"):].rsplit(".", 1)
+                    if not any(x["id"] == sid and x.get("canvas") for x in self.cfg["stages"]):
+                        return self._send(404, {"error": "블록도가 있는 단계가 아닙니다"})
+                    with LOCK:
+                        text = arch.export_svg(repo, self.cfg, sid) if kind == "svg" else arch.export_ea_xmi(repo, self.cfg, sid)
+                    return self._send(200, text.encode("utf-8"), "image/svg+xml; charset=utf-8" if kind == "svg" else "application/xml; charset=utf-8",
+                                      {"Content-Disposition": f"attachment; filename={sid}_block_diagram.{'svg' if kind == 'svg' else 'xml'}"})
                 if path.startswith("/api/arch/"):
                     sid = path[len("/api/arch/"):]
                     with LOCK:
