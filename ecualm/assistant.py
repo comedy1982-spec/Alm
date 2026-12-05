@@ -262,6 +262,10 @@ def command(repo: Repo, cfg: dict, q: str, ctx: dict) -> dict | None:
             return _cmd(f"**{stages[src]['aspice']} {stages[src]['name']}** 에 아직 항목이 없어 전개할 것이 없습니다.")
         acts = [{"type": "derive", "from": src, "to": t, "label": f"{stages[src]['aspice']} → {stages[t]['aspice']} {stages[t]['name']} 전개"}
                 for t in targets]
+        if len(acts) == 1 and (src, targets[0]) == ("SYS1", "SYS2"):
+            acts[0].update(auto=True, label="SYS.2 전개안 검토 화면 열기")
+            return _cmd(f"**SYS.1 → SYS.2** 전개안을 만듭니다 ({n}건 대상). 컴플라이언스 답변, 합의된 편차, 문장 분해, 검증 기준, "
+                        "고객 확인 질문, 누락 주제를 반영하고, 검토한 뒤 저장합니다.", acts)
         if len(acts) == 1:
             acts[0]["auto"] = True
             return _cmd(f"**{stages[src]['aspice']} → {stages[targets[0]]['aspice']}** 전개를 실행합니다 ({n}건 대상, 이미 전개된 항목은 건너뜀).", acts)

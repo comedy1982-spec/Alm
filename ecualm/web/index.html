@@ -808,8 +808,8 @@ table.hm td.over{background:var(--err-soft)!important;color:var(--err);font-weig
   <label for="dvTo">대상 단계</label><select id="dvTo"></select>
   <div class="muted" style="font-size:12.5px;margin-top:8px" id="dvRule"></div>
   <div id="dvAiBox" hidden style="margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:10px 12px">
-    <label class="row" style="color:var(--ink);gap:8px"><input type="checkbox" id="dvAi" checked style="width:auto"> <b>AI 모드로 전개</b> (SYS.2 규칙 적용, 검토 후 반영)</label>
-    <div class="muted" style="font-size:12.5px;margin:4px 0 0 24px">컴플라이언스가 확정된 요구사항만 전개하고, 편차·부분 수용은 합의된 편차 기준으로 씁니다. 문장을 원자 단위로 나누고 검증 기준·방법·유형을 붙이며, 모호하거나 값이 없는 곳은 질문으로 남기고, 고객이 쓰지 않은 주제(모드·안전 상태·진단·전원·EMC·보안 등)는 추가 요구사항으로 제안합니다. 끄면 고객 문장을 1:1 로 복사합니다.</div>
+    <b>SYS.2 는 전개안을 검토한 뒤 저장합니다</b>
+    <div class="muted" style="font-size:12.5px;margin:4px 0 0">컴플라이언스가 확정된 요구사항만 전개하고, 편차·부분 수용은 합의된 편차 기준으로 씁니다. 문장을 원자 단위로 나누고 검증 기준·방법·유형을 붙이며, 모호하거나 값이 없는 곳은 질문으로 남기고, 고객이 쓰지 않은 주제(모드·안전 상태·진단·전원·EMC·보안 등)는 추가 요구사항으로 제안합니다. AI 가 연결되지 않았으면 규칙 기반 초안으로 같은 검토를 거칩니다.</div>
   </div>
   <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" id="dvClose">닫기</button><button class="btn primary" id="dvGo">전개 실행</button></div>
 </dialog>
@@ -1085,6 +1085,7 @@ async function stageDoc(st,its){
   body.innerHTML='<div class="muted">문서 구성 중…</div>';
   let sd;
   try{ sd = STATIC ? STATIC.stagedocs[st.id][docMode] : await api(`/api/stagedoc/${st.id}?mode=${docMode}`); }catch(e){ body.innerHTML=`<div class="empty">${esc(e.message)}</div>`; return; }
+  if(!body.isConnected) return;   // the screen was redrawn while the document was loading
   const toc=[]; let html=`<div class="filters"><select id="dm"><option value="pam" ${docMode==='pam'?'selected':''}>PAM 4.0 구조</option><option value="source" ${docMode==='source'?'selected':''}>원문 구조 (표·그림 포함)</option></select><input id="fq" placeholder="검색 (ID, 내용)" style="flex:1;min-width:160px"><span class="muted" style="font-size:12px">${sd.stats.content?`요구사항 ${sd.stats.total} · 정보 ${sd.stats.content.info} · 표 ${sd.stats.content.tables} · 그림 ${sd.stats.content.figures}`:Object.entries(sd.stats.domains).map(([k,v])=>`${S.domain_names[k]||k} ${v}`).join(' · ')}</span></div><div class="doc" id="docbody">`;
   for(const sec of sd.sections){
     const hid='s-'+sec.number.replace(/\./g,'-')+'-'+Math.random().toString(36).slice(2,6);
@@ -1671,6 +1672,7 @@ function mdLite(t){
 function actPreview(a){
   if(a.type==='edit'){const cur=S?.byId?.[a.id];return cur?`<div class="pv">${wordDiff(cur.text,a.text)}</div>`:`<div class="pv">→ ${esc(a.text)}</div>`;}
   if(a.type==='create') return `<div class="pv">${esc(a.item_type)}${a.domain?' · '+esc(a.domain):''}: ${esc(a.text)}</div>`;
+  if(a.type==='derive'&&a.from==='SYS1'&&a.to==='SYS2') return '<div class="pv">컴플라이언스 답변·편차·문장 분해·검증 기준·질문·누락 주제를 반영한 전개안을 만들고, 검토한 뒤 저장합니다</div>';
   if(a.type==='derive') return `<div class="pv">${esc(RULES[`${a.from}>${a.to}`]||'')}</div>`;
   if(a.type==='impact') return '<div class="pv">변경·삭제·신규 항목별 영향도, 재검토할 하위 항목, 재시험 TC 를 정리해 저장합니다</div>';
   return '';
@@ -1710,6 +1712,7 @@ async function agentWatch(m){
     renderAiMsgs(); await new Promise(r=>setTimeout(r,j.state==='waiting'?600:900));
   }
   m.pending=null; AI.busy=false; aiSave(); if(m.steps?.some(s=>s.state==='done')){ await load(); notifyOthers(); } renderAiMsgs();
+  const rv=(m.actions||[]).find(a=>a.type==='derive'); if(rv&&m.state!=='error'){ runAction(rv,null,false); return; }
   const nav=(m.actions||[]).find(a=>a.type==='nav'); if(nav&&m.state!=='error') runAction(nav,null,false);
 }
 function openInMain(id){if(isChatWin()){try{BC&&BC.postMessage({type:'open',id});}catch(e){} toast(`메인 창에서 ${id} 를 열었습니다`);} else openItem(id);}
@@ -1721,6 +1724,11 @@ async function runAction(a,btn,auto){
     if(a.type==='open'){openInMain(a.id);if(btn)btn.disabled=false;return;}
     if(a.type==='audit'){aiNav({kind:'audit'});if(btn)btn.disabled=false;return;}
     if(a.type==='nav'){aiNav(a.cid?{kind:a.kind,cid:a.cid}:{kind:a.kind});if(btn)btn.disabled=false;if(auto){a.done=true;aiSave();renderAiMsgs();}return;}
+    if(a.type==='derive'&&a.from==='SYS1'&&a.to==='SYS2'){   // same path as the screen button: plan with the considerations, review, then save
+      if(isChatWin()){ try{BC.postMessage({type:'derive_review'});}catch(e){} } else openDeriveAI(true);
+      a.done=true; if(btn) btn.disabled=false;
+      if(auto){ AI.hist.push({role:'assistant',mode:'result',actions:[],content:'**SYS.2 전개안 검토 화면을 열었습니다.**\n- 컴플라이언스 답변에 따라 전개 대상·보류·제외를 나누고, 합의된 편차를 기준으로 문장을 만듭니다.\n- 복합 문장 분해, 검증 기준·방법, 고객 확인 질문, 누락 주제 제안을 확인하고 고칠 수 있습니다.\n- 검토한 뒤 **SYS.2 만들기**를 눌러야 저장됩니다.'+(isChatWin()?'\n\n검토 화면은 ECU-ALM 본 창에 열려 있습니다.':'')}); }
+      aiSave(); renderAiMsgs(); return; }
     if(a.type==='derive'){const r=await api('/api/derive',{from:a.from,to:a.to});msg=`**${r.from} → ${r.to} 전개 완료** — 신규 ${r.created.length}건 · 추적 링크 ${r.links}건 · 건너뜀 ${r.skipped.length}건${r.created.length?`\n- 만들어진 항목: ${r.created.slice(0,8).join(', ')}${r.created.length>8?' …':''}`:'\n- 새로 만들 항목이 없습니다 (이미 전개됨).'}`;
       follow=[{type:'nav_stage',sid:r.to,label:`${r.to} 열기`}];}
     else if(a.type==='impact'){AI.busy=true;renderAiMsgs();const r=await api('/api/changes/impact',{import_id:a.import_id||'',ai:true});AI.busy=false;
@@ -1836,6 +1844,7 @@ if(BC) BC.onmessage=async(ev)=>{ const d=ev.data||{};
   else if(d.type==='chat-sync'){ aiLoad(); if(AI.open) renderAiMsgs(); }
   else if(d.type==='ai-status'){ aiRefreshStatus(); }
   else if(d.type==='open'&&!isChatWin()){ openItem(d.id); }
+  else if(d.type==='derive_review'&&!isChatWin()){ openDeriveAI(true); }
   else if(d.type==='nav'&&!isChatWin()){ view=d.view||{kind:d.kind||'audit'}; render(); }
   else if(d.type==='ctx-req'&&!isChatWin()){ broadcastCtx(); } };
 function notifyOthers(){ try{BC&&BC.postMessage({type:'reload'});}catch(e){} }
@@ -1961,13 +1970,14 @@ $('#impGo').onclick=async()=>{
 };
 // ---------------- derive dialog ----------------
 function openDerive(from,tos){
+  if(from==='SYS1'&&tos.length===1&&tos[0]==='SYS2'){ openDeriveAI(true); return; }   // SYS.2 always goes through the reviewed plan
   const f=S.stageById[from];
   $('#dvTitle').textContent=`${f.aspice} ${f.name} → 다음 단계로 전개`;
   $('#dvDesc').textContent=`${f.aspice}의 ${S.stage_counts[from].total}건을 원천으로 초안(draft) 아이템과 추적 링크를 만듭니다. 이미 전개된 항목은 건너뜁니다.`;
   $('#dvTo').innerHTML=tos.map(t=>`<option value="${t}">${S.stageById[t].aspice} ${S.stageById[t].name}</option>`).join('');
   const rule=()=>{$('#dvRule').textContent=RULES[`${from}>${$('#dvTo').value}`]||'';}; $('#dvTo').onchange=rule; rule();
   const aiBox=()=>{$('#dvAiBox').hidden=!(from==='SYS1'&&$('#dvTo').value==='SYS2');}; $('#dvTo').addEventListener('change',aiBox); aiBox();
-  $('#dvGo').onclick=async()=>{ if(!$('#dvAiBox').hidden&&$('#dvAi').checked){ $('#dlgDerive').close(); openDeriveAI(); return; }
+  $('#dvGo').onclick=async()=>{ if(from==='SYS1'&&$('#dvTo').value==='SYS2'){ $('#dlgDerive').close(); openDeriveAI(true); return; }
     $('#dvGo').disabled=true;try{const r=await api('/api/derive',{from,to:$('#dvTo').value});$('#dlgDerive').close();await load();goStage(r.to);toast(`${r.from} → ${r.to}: 신규 ${r.created.length}건, 링크 ${r.links}건, 건너뜀 ${r.skipped.length}건`);}catch(e){toast(e.message);}$('#dvGo').disabled=false;};
   $('#dlgDerive').showModal();
 }
@@ -2093,8 +2103,8 @@ function formDlg({title,desc='',fields,ok='확인'}){
 // ---------------- SYS.1 -> SYS.2, AI mode: analyse, review, apply ----------------
 const DV2={plan:null,tab:'derive',off:new Set(),gon:new Set()};
 const D2T={functional:'기능',interface:'인터페이스',performance:'성능',safety:'안전',diagnostic:'진단',environment:'환경',constraint:'제약'};
-function openDeriveAI(){
-  const d=$('#dlgDv2'); DV2.plan=null; DV2.asked=false; DV2.off.clear(); DV2.gon.clear(); DV2.tab='derive';
+function openDeriveAI(auto){
+  const d=$('#dlgDv2'); if(auto) setTimeout(()=>{ if(d.open&&!DV2.plan) d2Run(); },150); DV2.plan=null; DV2.asked=false; DV2.off.clear(); DV2.gon.clear(); DV2.tab='derive';
   $('#d2Close').onclick=()=>d.close(); $('#d2Body').innerHTML='<div class="empty" style="padding:18px"><b>분석을 시작하세요</b>컴플라이언스 상태에 따라 전개 대상을 정하고, AI 가 요구사항마다 SYS.2 문장·검증 기준·질문과 누락 주제를 제안합니다. 요구사항 수에 따라 몇 분 걸릴 수 있습니다.</div>';
   $('#d2Go').disabled=true; $('#d2Prog').textContent=''; $('#d2Run').disabled=false;
   $('#d2Run').onclick=d2Run; $('#d2Go').onclick=d2Apply; d.showModal();

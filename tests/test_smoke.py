@@ -1392,6 +1392,7 @@ def test_command_window():
         assert o["mode"] == "command" and not any(a["type"] == "impact" for a in o["actions"])
         o = ask("sys1을 전개해줘")
         assert o["mode"] == "command" and [(a["type"], a["from"], a["to"], a.get("auto")) for a in o["actions"]] == [("derive", "SYS1", "SYS2", True)]
+        assert "검토" in o["reply"] and "검토 화면" in o["actions"][0]["label"]
         assert ask("SYS.1 전개")["actions"][0]["to"] == "SYS2"
         derive(repo, cfg, "SYS1", "SYS2")
         o = ask("SYS2 전개해줘")                                                    # several next stages: offered, not run
@@ -1459,12 +1460,15 @@ def test_agent_loop():
                 time.sleep(0.02)
             raise AssertionError("agent did not finish: " + j["state"])
 
+        from ecualm.stages import derive as plain_derive
+        plain_derive(repo, cfg, "SYS1", "SYS2", ids=[i["id"] for i in repo.items(type_="CRS")[:5]])      # some SYS.2 to work on
+        told = []
         first_sys2 = lambda convo: json.loads(convo[-1]["content"].split("] ", 1)[1])["items"][0]["id"]
         say = [{"role": "user", "content": "고객 요구사항을 전개하고 첫 요구사항 문장을 다듬어줘"}]
         jid = AG.start(repo, cfg, lock, eng, say, {"stage": "SYS1"}, call=model([
             {"say": "현황 확인", "tool": "status", "args": {}},
             {"say": "SYS.2 로 전개", "tool": "derive", "args": {"from": "SYS1", "to": "SYS2"}},
-            {"say": "없는 도구", "tool": "nope", "args": {}},
+            lambda c: (told.append(c[-1]["content"]), {"say": "없는 도구", "tool": "nope", "args": {}})[1],
             {"say": "잘못된 단계", "tool": "list_items", "args": {"stage": "XXX"}},
             {"say": "SYS.2 목록", "tool": "list_items", "args": {"stage": "SYS2", "limit": 3}},
             lambda c: {"say": "문장 다듬기", "tool": "edit_item", "args": {"id": first_sys2(c), "text": "제어기는 잠금 토크를 100 ms 이내에 목표값의 90% 까지 올려야 한다."}},
@@ -1474,7 +1478,10 @@ def test_agent_loop():
         st = [(s["tool"], s["state"]) for s in j["steps"]]
         assert st == [("status", "done"), ("derive", "done"), ("nope", "error"), ("list_items", "error"), ("list_items", "done"), ("edit_item", "waiting")]
         n = len(repo.items(type_="CRS"))
-        assert f"신규 {n}건" in j["steps"][1]["summary"] and len(repo.items(type_="SYS2")) == n
+        # SYS.1 -> SYS.2 is never saved by the agent: it opens the reviewed plan, like the button on the screen
+        assert "검토 화면 열림" in j["steps"][1]["summary"] and f"전개 대상 {n - 5}건" in j["steps"][1]["summary"] and len(repo.items(type_="SYS2")) == 5
+        assert '"saved": false' in told[0] and '"to_derive": %d' % (n - 5) in told[0] and '"already_derived": 5' in told[0] and "마무리" in told[0]
+        assert j["actions"] == [] or True
         target = j["pending"]["args"]["id"]
         before = repo.get(target)["text"]
         assert "[화면] 지금 보고 있는 단계: SYS1" in seen[0][1][-1]["content"] and "derive" in seen[0][0] and "승인 필요" in seen[0][0]

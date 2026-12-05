@@ -134,6 +134,19 @@ def t_releases(repo, cfg, a, u):
 def t_derive(repo, cfg, a, u):
     from .stages import derive
     ids = a.get("ids") or None
+    if str(a.get("from")) == "SYS1" and str(a.get("to")) == "SYS2":
+        # SYS.2 is the basis of everything below it: it is planned with the derivation considerations
+        # (customer answers, agreed deviations, atomic split, criteria, open questions, missing topics)
+        # and saved by the user after review - the same path as the button on the screen.
+        from . import derive_ai
+        plan = derive_ai.plan_local(repo, cfg, ids, None)
+        sm = plan["summary"]
+        return {"saved": False, "review_opened": True,
+                "plan": {"customer_requirements": sm["sources"], "to_derive": sm["derive"], "on_agreed_deviation": sm["deviation"],
+                         "on_hold": sm["hold"], "excluded": sm["skip"], "already_derived": sm["done"]},
+                "note": "전개안 검토 화면을 사용자에게 열었습니다. SYS.2 는 사용자가 검토 후 저장해야 생깁니다. "
+                        "SYS.2 가 있어야 하는 다음 단계(SYS.3, SWE.1, HWE.1 전개 등)는 지금 진행하지 말고, 여기까지 한 일과 남은 일을 알리고 마무리하세요.",
+                "_ui": {"type": "derive", "from": "SYS1", "to": "SYS2", "label": "SYS.2 전개안 검토 화면 열기"}}
     r = derive(repo, cfg, str(a.get("from", "")), str(a.get("to", "")), ids, u["username"])
     return {"from": r["from"], "to": r["to"], "created": len(r["created"]), "links": r["links"], "skipped": len(r["skipped"]),
             "examples": r["created"][:8]}
@@ -237,7 +250,7 @@ TOOLS = {
     "impact": (t_impact, "viewer", "read", "항목 하나가 바뀌면 다시 볼 하위 항목과 재시험 TC. args: {id}"),
     "releases": (t_releases, "viewer", "read", "릴리스별 배정·승인·검증 현황. args: {}"),
     "columns": (t_columns, "viewer", "read", "단계 표에서 채울 수 있는 열과 선택지. args: {stage}"),
-    "derive": (t_derive, "engineer", "add", "한 단계에서 다음 단계로 전개 (이미 전개된 항목은 건너뜀). args: {from, to, ids?}"),
+    "derive": (t_derive, "engineer", "add", "한 단계에서 다음 단계로 전개 (이미 전개된 항목은 건너뜀). SYS1→SYS2 는 저장하지 않고 고려사항을 반영한 전개안 검토 화면을 사용자에게 엽니다. args: {from, to, ids?}"),
     "link": (t_link, "engineer", "add", "추적 링크 생성. args: {src: 하위ID, role: derives|refines|verifies|satisfies|allocates|refers, dst: 상위ID}"),
     "create_item": (t_create, "engineer", "add", "새 항목 생성. args: {type, text, domain?, parent?: 상위ID, role?}"),
     "fill_column": (t_fill, "engineer", "add", "표의 한 열에 같은 값 넣기 (기본: 빈 칸만). args: {stage, ids, column: 열 key, value, overwrite?}"),
@@ -398,7 +411,7 @@ def _run(job, repo, cfg, lock, user, confirm_all, call):
                 ui = out.pop("_ui", None) if isinstance(out, dict) else None
                 if ui:
                     job["actions"].append(ui)
-                if kind != "read":
+                if kind != "read" and not (isinstance(out, dict) and out.get("saved") is False):
                     job["changed"] = True
                 text = json.dumps(out, ensure_ascii=False, default=str)
                 rec.update(state="done", summary=_summ(name, out))
@@ -418,6 +431,9 @@ def _run(job, repo, cfg, lock, user, confirm_all, call):
 def _summ(name: str, out) -> str:
     if not isinstance(out, dict):
         return ""
+    if name == "derive" and out.get("review_opened"):
+        p = out["plan"]
+        return f"검토 화면 열림 — 전개 대상 {p['to_derive'] + p['on_agreed_deviation']}건 · 보류 {p['on_hold']}건 · 제외 {p['excluded']}건 (저장 전)"
     if name == "derive":
         return f"신규 {out['created']}건 · 링크 {out['links']}건 · 건너뜀 {out['skipped']}건"
     if name in ("list_items",):
