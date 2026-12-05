@@ -1072,6 +1072,93 @@ def test_units_gate_validation_state():
             pass
 
 
+def test_compliance_from_history():
+    """Compliance answers proposed from an earlier project, with evidence and a separate cost review."""
+    from ecualm import compliance as C, comply_ai as CA
+    from ecualm.stages import derive
+    with tempfile.TemporaryDirectory() as td:
+        ra, rb = Path(td) / "a", Path(td) / "b"
+        for r in (ra, rb):
+            r.mkdir(); write_default_config(r)
+        ca, A = load_config(ra), Repo(ra); cb, B = load_config(rb), Repo(rb)
+        import_document(A, ca, SAMPLES / "CRS_eLSD_ECU_rev1.0.docx", doc="CRS", rev="1.0", mode="crs")
+        C.init(A); C.init(B)
+        ids = [i["id"] for i in A.items(type_="CRS")]
+        C.set_rows(A, ca, ids, {"status": "Accept"}, "lee")
+        C.set_rows(A, ca, ids[:2], {"status": "Accept with Deviation", "deviation": "B-Sample 은 150 ms"}, "lee")
+        C.set_rows(A, ca, ids[2:3], {"status": "Not Accept", "comment": "범위 밖"}, "lee")
+        derive(A, ca, "SYS1", "SYS2"); A.commit()
+        import_document(B, cb, SAMPLES / "CRS_eLSD_ECU_rev1.1.docx", doc="CRS", rev="1.1", mode="crs")
+        bid = [i["id"] for i in B.items(type_="CRS")]
+        P = CA.plan_local(B, cb, [{"id": "old", "name": "구 프로젝트", "repo": A}])
+        S_ = P["summary"]
+        assert S_["total"] == len(bid) and S_["same"] > 10 and S_["changed"] >= 1 and S_["same"] + S_["changed"] + S_["new"] == S_["total"]
+        rows = {r["id"]: r for r in P["rows"]}
+        same = next(r for r in P["rows"] if r["match"] == "same" and r["status"] == "Accept")
+        assert "구 프로젝트" in same["basis"] and same["source"]["id"] in same["basis"] and "lee" in same["basis"] and "SYS.2 1" in same["basis"]
+        assert same["cost"] == "none" and "재사용" in same["cost_note"]
+        dev = next(r for r in P["rows"] if r["match"] == "same" and r["status"] == "Accept with Deviation")
+        assert dev["deviation"] == "B-Sample 은 150 ms"
+        na = next(r for r in P["rows"] if r["match"] == "same" and r["status"] == "Not Accept")
+        assert na["comment"] == "범위 밖" and na["cost"] == "none"
+        chg = next(r for r in P["rows"] if r["match"] == "changed")
+        assert chg["status"] == "Under Review" and "변경" in chg["basis"] and "Accept" in chg["basis"] and chg["cost"] in ("medium", "high")
+        assert "재검토" in chg["cost_note"] and chg["source"]["text"] != chg["text"]
+        new = [r for r in P["rows"] if r["match"] == "new"]
+        assert all(r["status"] == "" and r["cost"] in ("low", "medium", "high") and "신규" in r["basis"] for r in new)
+        assert not any(B.get(i)["attrs"].get("compliance") for i in bid)              # a plan writes nothing
+        # the AI step judges changed and new requirements; same ones are not sent
+        sent = []
+        def fake(cfg, system, messages, **kw):
+            u = json.loads(messages[-1]["content"]); sent.extend(u["requirements"])
+            return json.dumps({"items": {q["id"]: {"status": "Accept with Comment" if "history" in q else "Clarification Needed",
+                                                    "comment": "기존 설계 여유로 충족 예상" if "history" in q else "적용 범위 확인 요청",
+                                                    "basis": "AI 근거 " + q["id"], "cost": "low", "cost_note": "파라미터 변경"} for q in u["requirements"]}})
+        cb2 = dict(cb, llm={"provider": "openai_compatible", "base_url": "http://127.0.0.1:9/v1", "model": "m"})
+        P2 = CA.enrich(cb2, CA.plan_local(B, cb, [{"id": "old", "name": "구 프로젝트", "repo": A}]), call=fake)
+        assert P2["mode"] == "ai" and {q["id"] for q in sent} == {r["id"] for r in P["rows"] if r["match"] != "same"}
+        c2 = next(r for r in P2["rows"] if r["id"] == chg["id"])
+        assert c2["mode"] == "ai" and c2["status"] == "Accept with Comment" and c2["basis"].startswith("AI 근거") and c2["cost"] == "low"
+        assert next(r for r in P2["rows"] if r["id"] == same["id"])["mode"] == "rule"
+        hist = next(q for q in sent if q["id"] == chg["id"])["history"]
+        assert hist["previous_status"] == "Accept" and hist["previous_text"] == chg["source"]["text"]
+        # apply: answers, evidence and cost are saved and logged; an existing answer is never overwritten
+        C.set_rows(B, cb, [na["id"]], {"status": "Accept"}, "park")
+        r = CA.apply(B, cb, [same, dev, rows[na["id"]], c2] + new[:1], "kim")
+        assert r["updated"] == 4 + len(new[:1]) and r["status"] == 3
+        a = B.get(same["id"])["attrs"]
+        assert a["compliance"] == "Accept" and a["compliance_basis"] == same["basis"] and a["cost_impact"] == "none" and a["compliance_by"] == "kim"
+        assert B.get(dev["id"])["attrs"]["deviation"] == "B-Sample 은 150 ms"
+        kept = B.get(na["id"])["attrs"]
+        assert kept["compliance"] == "Accept" and kept["compliance_by"] == "park" and kept["cost_impact"] == "none" and "comment" not in kept
+        log = C.history(B, same["id"])
+        assert any(x["field"] == "status" and "이력 기반 제안: 구 프로젝트" in x["via"] for x in log)
+        assert any("AI 제안" in x["via"] for x in C.history(B, chg["id"]))
+        M = C.matrix(B, cb)
+        row = next(x for x in M["rows"] if x["id"] == same["id"])
+        assert row["basis"] == same["basis"] and row["cost"] == "none" and M["summary"]["cost"]["none"] >= 3 and M["cost_levels"]["high"] == "높음"
+        # already answered rows: only the empty evidence / cost are proposed
+        P3 = CA.plan_local(B, cb, [{"id": "old", "name": "구 프로젝트", "repo": A}])
+        l3 = next(x for x in P3["rows"] if x["id"] == same["id"])
+        assert l3["locked"] and not l3["on"] and l3["basis"] == same["basis"] and P3["summary"]["locked"] == sum(1 for i in bid if B.get(i)["attrs"].get("compliance"))
+        # Excel round trip keeps the new columns; the cost level accepts labels
+        x = C.export_xlsx(B, cb, Path(td) / "cm.xlsx")
+        from openpyxl import load_workbook
+        wb = load_workbook(x); ws = wb["Compliance Matrix"]
+        head = [c.value for c in ws[5]]
+        assert head[11:14] == ["Basis / Evidence", "Cost Impact", "Cost Review"]
+        ri = next(i for i in range(6, ws.max_row + 1) if ws.cell(i, 3).value == chg["id"])
+        assert ws.cell(ri, 13).value == "Low"
+        ws.cell(ri, 13).value = "높음"; ws.cell(ri, 14).value = "신규 금형 필요"; wb.save(x)
+        d = C.import_xlsx(B, cb, x, "kim", apply=True)
+        assert {c["field"] for c in d["changes"]} == {"cost", "cost_note"} and B.get(chg["id"])["attrs"]["cost_impact"] == "high"
+        try:
+            C.set_rows(B, cb, [chg["id"]], {"cost": "비쌈"}, "kim"); assert False
+        except ValueError:
+            pass
+        A.con.close(); B.con.close()
+
+
 def test_reuse_bulk_release():
     """Reuse from an earlier project (same / changed / new), bulk fill of a column, release overview."""
     from ecualm import reuse as RU, releases as RL, testruns as T, workproducts as WP
@@ -1596,6 +1683,7 @@ if __name__ == "__main__":
     test_traceability_matrix()
     test_pam40_improvements()
     test_units_gate_validation_state()
+    test_compliance_from_history()
     test_reuse_bulk_release()
     test_evidence_safety_notify_layout()
     test_launcher_requirements_match_pyproject()

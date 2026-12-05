@@ -25,7 +25,21 @@ STATUSES = [
 OPEN_COLOR = ["#c3c2b7", "#52514e"]
 LEGACY = {"C": "Accept", "PC": "Partially Accept", "NC": "Not Accept", "검토중": "Under Review"}
 FIELDS = {"status": "compliance", "comment": "comment", "deviation": "deviation", "owner": "compliance_owner",
-          "customer_response": "customer_response"}
+          "customer_response": "customer_response", "basis": "compliance_basis", "cost": "cost_impact", "cost_note": "cost_note"}
+# cost review: its own columns, separate from the answer (level + the reasons)
+COST = {"none": "없음", "low": "낮음", "medium": "중간", "high": "높음"}
+COST_EN = {"none": "None", "low": "Low", "medium": "Medium", "high": "High"}
+
+
+def cost_code(v: str) -> str:
+    """'High' / '높음' / 'high' -> 'high'; '' stays ''; anything else raises."""
+    v = (v or "").strip()
+    if not v:
+        return ""
+    for k in COST:
+        if v.lower() in (k, COST[k], COST_EN[k].lower()):
+            return k
+    raise ValueError(f"비용 영향은 {', '.join(COST.values())} 중에서 고르세요")
 OPEN = "Open"
 
 
@@ -109,7 +123,8 @@ def matrix(repo, cfg: dict, doc: str = "") -> dict:
         r = {"id": i["id"], "native_id": a.get("native_id", ""), "doc": i["doc"], "section": i["section"], "text": i["text"],
              "asil": a.get("asil") or f.get("ASIL", ""), "status": normalize(a.get("compliance", "")),
              "comment": a.get("comment", ""), "deviation": a.get("deviation", ""), "owner": a.get("compliance_owner", ""),
-             "customer_response": a.get("customer_response", ""), "meta": dict(a.get("compliance_meta") or {}),
+             "customer_response": a.get("customer_response", ""), "basis": a.get("compliance_basis", ""),
+             "cost": a.get("cost_impact", ""), "cost_note": a.get("cost_note", ""), "meta": dict(a.get("compliance_meta") or {}),
              "trace": sorted(down.get(i["id"], []))}
         r["meta"].setdefault("status", {"by": a.get("compliance_by", ""), "at": a.get("compliance_at", "")})
         r["by"], r["at"] = r["meta"]["status"]["by"], r["meta"]["status"]["at"]
@@ -126,12 +141,14 @@ def matrix(repo, cfg: dict, doc: str = "") -> dict:
         ch = chapters.setdefault((r["section"] or "—").split(" > ")[0], {})
         k = r["status"] if r["status"] in by_label else OPEN
         ch[k] = ch.get(k, 0) + 1
+    cost = {k: sum(1 for r in rows if r["cost"] == k) for k in COST}
+    cost[""] = sum(1 for r in rows if r["cost"] not in COST)
     revs = {d["doc"]: d["rev"] for d in repo.docs()}
     return {"version": version(repo), "statuses": sts, "docs": docs, "doc": doc, "rev": revs.get(doc, "") if doc else "", "rows": rows,
-            "open_color": OPEN_COLOR, "chapters": [{"name": k, "counts": v, "total": sum(v.values())} for k, v in chapters.items()],
+            "open_color": OPEN_COLOR, "cost_levels": COST, "chapters": [{"name": k, "counts": v, "total": sum(v.values())} for k, v in chapters.items()],
             "summary": {"total": len(rows), "answered": answered, "final": final, "open": counts[OPEN], "counts": counts,
                         "rate": round(answered * 100 / len(rows), 1) if rows else 0.0,
-                        "issues": sum(1 for r in rows if r["issue"])}}
+                        "issues": sum(1 for r in rows if r["issue"]), "cost": cost}}
 
 
 def set_rows(repo, cfg: dict, ids: list[str], values: dict, user: str, via: str = "") -> dict:
@@ -145,6 +162,8 @@ def set_rows(repo, cfg: dict, ids: list[str], values: dict, user: str, via: str 
         vals["status"] = "" if vals["status"] == OPEN else vals["status"]
         if vals["status"] and vals["status"] not in labels:
             raise ValueError(f"상태는 {', '.join(sorted(labels))} 중에서 고르세요")
+    if "cost" in vals:
+        vals["cost"] = cost_code(vals["cost"])
     types = set(next(s for s in cfg["stages"] if s["id"] == "SYS1")["types"])
     init(repo)
     n = 0
@@ -189,7 +208,8 @@ def export_xlsx(repo, cfg: dict, out: Path, doc: str = "") -> Path:
                 + " · ".join(f"{k} {v}" for k, v in s["counts"].items() if v))
     cols = [("No", 6), ("Customer ID", 16), ("ALM ID", 16), ("Section", 26), ("Requirement", 62), ("ASIL", 7),
             ("Compliance Status", 24), ("Supplier Comment", 44), ("Deviation / Alternative", 44), ("Owner", 12),
-            ("Customer Response", 36), ("Trace (SYS.2 …)", 24), ("Status by", 10), ("Status at", 17),
+            ("Customer Response", 36), ("Basis / Evidence", 44), ("Cost Impact", 11),
+            ("Cost Review", 44), ("Trace (SYS.2 …)", 24), ("Status by", 10), ("Status at", 17),
             ("Comment by", 10), ("Comment at", 17)]
     thin = Side(style="thin", color="C9D1DB"); bd = Border(left=thin, right=thin, top=thin, bottom=thin)
     H = 5
@@ -204,7 +224,7 @@ def export_xlsx(repo, cfg: dict, out: Path, doc: str = "") -> Path:
     fill = {x["label"]: PatternFill("solid", fgColor=tint(x["color"][0])) for x in m["statuses"]}
     for n, r in enumerate(m["rows"], 1):
         vals = [n, r["native_id"], r["id"], r["section"], r["text"], r["asil"], r["status"], r["comment"], r["deviation"],
-                r["owner"], r["customer_response"], ", ".join(r["trace"]), r["by"], r["at"],
+                r["owner"], r["customer_response"], r["basis"], COST_EN.get(r["cost"], ""), r["cost_note"], ", ".join(r["trace"]), r["by"], r["at"],
                 (r["meta"].get("comment") or {}).get("by", ""), (r["meta"].get("comment") or {}).get("at", "")]
         for j, v in enumerate(vals, 1):
             c = ws.cell(H + n, j, v)
@@ -215,6 +235,9 @@ def export_xlsx(repo, cfg: dict, out: Path, doc: str = "") -> Path:
     dv = DataValidation(type="list", formula1='"' + ",".join(x["label"] for x in m["statuses"]) + '"', allow_blank=True)
     dv.error, dv.errorTitle = "목록에서 고르세요", "Compliance Status"
     ws.add_data_validation(dv); dv.add(f"G{H + 1}:G{last}")
+    dc = DataValidation(type="list", formula1='"' + ",".join(COST_EN.values()) + '"', allow_blank=True)
+    dc.error, dc.errorTitle = "목록에서 고르세요", "Cost Impact"
+    ws.add_data_validation(dc); dc.add(f"M{H + 1}:M{last}")
     ws.freeze_panes = ws.cell(H + 1, 4)
     ws.auto_filter.ref = f"A{H}:{get_column_letter(len(cols))}{last}"
     ws.page_setup.orientation = "landscape"; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
@@ -289,9 +312,11 @@ HEADERS = {"id": ("alm id", "almid", "id"), "native_id": ("customer id", "고객
            "status": ("compliance status", "status", "상태", "준수 여부"),
            "comment": ("supplier comment", "comment", "코멘트", "공급사 의견"),
            "deviation": ("deviation / alternative", "deviation", "편차", "편차 · 대안"),
-           "owner": ("owner", "담당"), "customer_response": ("customer response", "고객 회신")}
+           "owner": ("owner", "담당"), "customer_response": ("customer response", "고객 회신"),
+           "basis": ("basis / evidence", "basis", "evidence", "근거"), "cost": ("cost impact", "비용 영향"),
+           "cost_note": ("cost review", "비용 검토")}
 FIELD_LABEL = {"status": "Compliance Status", "comment": "코멘트", "deviation": "편차·대안", "owner": "담당",
-               "customer_response": "고객 회신"}
+               "customer_response": "고객 회신", "basis": "근거", "cost": "비용 영향", "cost_note": "비용 검토"}
 
 
 def import_xlsx(repo, cfg: dict, path: Path, user: str, apply: bool = False) -> dict:
@@ -360,6 +385,13 @@ def import_xlsx(repo, cfg: dict, path: Path, user: str, apply: bool = False) -> 
                         continue
                     new = lab
                 old = normalize(a.get("compliance", ""))
+            elif k == "cost":
+                try:
+                    new = cost_code(new)
+                except ValueError:
+                    out["invalid"].append({"row": ri, "id": iid, "value": new})
+                    continue
+                old = a.get(FIELDS[k], "") or ""
             else:
                 old = a.get(FIELDS[k], "") or ""
             if new != old:

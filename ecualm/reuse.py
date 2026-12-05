@@ -19,7 +19,7 @@ from .importer import fingerprint
 
 SCOPES = {"sys2": "SYS.2 시스템 요구사항만", "req": "요구사항 계층 (SYS.2 · SWE.1 · HWE.1)", "req_tc": "요구사항 + 검증 수단 (TC)"}
 _DROP = {"result", "approval_override", "compliance_meta", "prev_text", "unit_verif", "derived_from", "reused_from",
-         "compliance", "comment", "deviation", "compliance_owner", "customer_response", "release"}
+         "compliance", "comment", "deviation", "compliance_owner", "customer_response", "release", "compliance_basis", "cost_impact", "cost_note"}
 _norm = lambda t: re.sub(r"\s+", " ", t or "").strip().lower()
 
 

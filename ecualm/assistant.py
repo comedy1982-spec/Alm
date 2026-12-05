@@ -20,7 +20,7 @@ from .importer import bigrams
 from .llm import api_key, chat_call
 from .stages import stage_counts
 
-ACTION_TYPES = ("derive", "link", "create", "edit", "status", "open", "audit", "impact", "nav")
+ACTION_TYPES = ("derive", "link", "create", "edit", "status", "open", "audit", "impact", "nav", "comply")
 NAV = {"rtm": ("추적 매트릭스", ("추적 매트릭스", "추적매트릭스", "rtm", "traceability")), "rel": ("릴리스 현황", ("릴리스", "release")),
        "ev": ("심사 증거 패키지", ("심사", "증거 패키지", "evidence")), "audit": ("감사 콘솔", ("감사 콘솔",)),
        "tests": ("시험", ("테스트 세션", "시험 화면", "시험 세션")), "plan": ("일정·공수", ("일정", "간트", "schedule")),
@@ -247,6 +247,16 @@ def command(repo: Repo, cfg: dict, q: str, ctx: dict) -> dict | None:
     found = [re.sub(r"[\s.]", "", m).upper() for m in re.findall(_STAGE, q, re.I)]
     found = [f for f in dict.fromkeys(found) if f in stages]
     asks = any(w in q for w in ("어떻게", "방법", "뭐야", "무엇", "왜", "설명", "?", "？", "알려"))
+
+    # ---- compliance answers from the development history, with a cost review
+    if (any(w in ql for w in ("컴플라이언스", "compliance", "회신")) and any(w in q for w in ("채워", "채우", "작성", "만들", "맺", "검토해", "분석해"))
+            or ("비용" in q and any(w in q for w in ("검토", "분석")) and any(w in q for w in ("해줘", "해 줘", "만들", "채워")))) and not asks:
+        n = sum(1 for i in repo.items(type_="CRS") if i["status"] != "deleted")
+        if not n:
+            return _cmd("고객 요구사항(SYS.1)이 아직 없어 컴플라이언스를 채울 것이 없습니다. 먼저 고객 요구사양서를 가져오세요.")
+        return _cmd(f"**컴플라이언스 초안**을 만듭니다 (고객 요구사항 {n}건). 기존 프로젝트의 회신·개발·시험 이력과 대조해 회신과 근거를 제안하고, "
+                    "비용 검토는 따로 적습니다. 검토 화면에서 확인한 뒤 반영하세요.",
+                    [{"type": "comply", "label": "컴플라이언스 제안 검토 화면 열기", "auto": True}])
 
     # ---- derive
     if ("전개" in q or "derive" in ql) and found and not asks:

@@ -462,6 +462,19 @@ table.wt.cm td.txt{min-width:240px;max-width:360px;white-space:pre-wrap}
 table.wt.cm td.rtx{min-width:300px;max-width:460px}
 table.wt.cm tr.grp td{background:var(--soft);font-weight:600;font-size:12px;color:var(--muted);position:static}
 table.wt.cm td.need{box-shadow:inset 3px 0 0 var(--err)}
+.cost{display:inline-block;font-size:11.5px;font-weight:600;border-radius:999px;padding:1px 9px;border:1px solid var(--line);color:var(--muted);background:var(--soft);white-space:nowrap}
+.cost.low{color:var(--ok);background:var(--ok-soft);border-color:transparent}.cost.medium{color:var(--warn);background:var(--warn-soft);border-color:transparent}.cost.high{color:var(--err);background:var(--err-soft);border-color:transparent}
+td[data-k="cost"] select,.cac select{font:inherit;font-size:12.5px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);padding:3px 4px}
+.cac{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:var(--panel)}
+.cac.off{opacity:.55}
+.cac .src{font-size:13px;margin:4px 0 6px;white-space:pre-wrap}
+.cac .prev{font-size:12.5px;color:var(--muted);border-left:3px solid var(--line);padding:2px 8px;margin-bottom:8px;white-space:pre-wrap}
+.cac .cag{display:grid;grid-template-columns:minmax(150px,200px) 1fr 1fr;gap:8px;align-items:start}
+.cac .cag2{display:grid;grid-template-columns:1fr minmax(96px,120px) 1fr;gap:8px;align-items:start;margin-top:8px}
+.cac label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:2px}
+.cac textarea{width:100%;min-height:54px;font:inherit;font-size:12.5px;resize:vertical}
+.cac select{width:100%}
+@media (max-width:760px){ .cac .cag,.cac .cag2{grid-template-columns:1fr} }
 table.wt.cm .nid{display:block;font-size:11px;color:var(--muted);font-family:ui-monospace,Consolas,monospace}
 .cmstamp{display:block;margin-top:3px;font-size:10.5px;color:var(--muted);white-space:nowrap;cursor:pointer}
 .cmstamp:hover{text-decoration:underline}
@@ -814,6 +827,20 @@ table.hm td.over{background:var(--err-soft)!important;color:var(--err);font-weig
   <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" id="dvClose">닫기</button><button class="btn primary" id="dvGo">전개 실행</button></div>
 </dialog>
 
+<dialog id="dlgCa" style="width:min(1180px,97vw);max-width:97vw">
+  <div class="pf">
+    <div class="row"><h3 style="margin:0">컴플라이언스 — 개발 이력·AI 로 채우기</h3><span class="spacer"></span><button class="btn sm" type="button" id="caClose">닫기</button></div>
+    <div class="muted" style="font-size:12.5px;margin:6px 0 2px">기존 프로젝트에서 같은 요구사항을 찾아 당시 회신과 개발·시험 이력을 근거로 회신 초안을 만들고, 비용 검토를 따로 적습니다. 변경·신규 요구사항은 AI 가 연결돼 있으면 AI 가 판단합니다.</div>
+    <div id="caSrc" style="margin:8px 0"></div>
+    <div class="row" style="gap:16px;flex-wrap:wrap;margin:8px 0">
+      <label class="row" style="gap:6px;color:var(--ink)"><input type="checkbox" id="caAi" checked style="width:auto"> AI 사용</label>
+      <label class="row" style="gap:6px;color:var(--ink)"><input type="checkbox" id="caAns" checked style="width:auto"> 이미 회신한 요구사항의 근거·비용 검토도 채우기</label>
+      <button class="btn primary" type="button" id="caRun">분석 시작</button><span class="muted" style="font-size:12.5px" id="caProg" aria-live="polite"></span>
+    </div>
+    <div id="caBody" style="max-height:60vh;overflow:auto"></div>
+    <div class="row" style="margin-top:12px"><span class="muted" style="font-size:12.5px">아직 아무것도 저장되지 않았습니다. 검토·수정한 뒤 "반영"을 눌러야 매트릭스에 들어갑니다. 이미 회신한 상태·코멘트는 바꾸지 않습니다.</span><span class="spacer"></span><button class="btn primary" type="button" id="caGo" disabled>반영</button></div>
+  </div>
+</dialog>
 <dialog id="dlgDv2" style="width:min(1180px,97vw);max-width:97vw">
   <div class="pf">
     <div class="row"><h3 style="margin:0">SYS.2 전개 — AI 모드</h3><span class="spacer"></span><button class="btn sm" type="button" id="d2Close">닫기</button></div>
@@ -1724,6 +1751,9 @@ async function runAction(a,btn,auto){
     if(a.type==='open'){openInMain(a.id);if(btn)btn.disabled=false;return;}
     if(a.type==='audit'){aiNav({kind:'audit'});if(btn)btn.disabled=false;return;}
     if(a.type==='nav'){aiNav(a.cid?{kind:a.kind,cid:a.cid}:{kind:a.kind});if(btn)btn.disabled=false;if(auto){a.done=true;aiSave();renderAiMsgs();}return;}
+    if(a.type==='comply'){   // history / AI proposal for the compliance matrix: reviewed in its dialog, then saved
+      if(isChatWin()){ try{BC.postMessage({type:'comply_review'});}catch(e){} } else openComply(true);
+      a.done=true; if(btn) btn.disabled=false; aiSave(); renderAiMsgs(); return; }
     if(a.type==='derive'&&a.from==='SYS1'&&a.to==='SYS2'){   // same path as the screen button: plan with the considerations, review, then save
       if(isChatWin()){ try{BC.postMessage({type:'derive_review'});}catch(e){} } else openDeriveAI(true);
       a.done=true; if(btn) btn.disabled=false;
@@ -1845,6 +1875,7 @@ if(BC) BC.onmessage=async(ev)=>{ const d=ev.data||{};
   else if(d.type==='ai-status'){ aiRefreshStatus(); }
   else if(d.type==='open'&&!isChatWin()){ openItem(d.id); }
   else if(d.type==='derive_review'&&!isChatWin()){ openDeriveAI(true); }
+  else if(d.type==='comply_review'&&!isChatWin()){ openComply(true); }
   else if(d.type==='nav'&&!isChatWin()){ view=d.view||{kind:d.kind||'audit'}; render(); }
   else if(d.type==='ctx-req'&&!isChatWin()){ broadcastCtx(); } };
 function notifyOthers(){ try{BC&&BC.postMessage({type:'reload'});}catch(e){} }
@@ -2168,6 +2199,70 @@ async function d2Apply(){
   }catch(e){ toast(e.message); $('#d2Go').disabled=false; }
 }
 
+// ---------------- compliance from the development history (+ AI), with a cost review ----------------
+const CA={plan:null,tab:'same',projects:null,picked:new Set()};
+async function openComply(auto){
+  const d=$('#dlgCa'); CA.plan=null; CA.tab='same'; $('#caBody').innerHTML=''; $('#caProg').textContent=''; $('#caGo').disabled=true; $('#caGo').textContent='반영';
+  $('#caClose').onclick=()=>d.close(); $('#caRun').onclick=caRun; $('#caGo').onclick=caApply; $('#caRun').textContent='분석 시작';
+  $('#caSrc').innerHTML='<span class="muted" style="font-size:12.5px">프로젝트 목록을 읽는 중…</span>'; if(!d.open) d.showModal();
+  try{ const r=await api('/api/projects'); CA.projects=r.projects.filter(p=>p.id!==r.current&&p.requirements>0); }catch(e){ CA.projects=[]; }
+  if(!CA.picked.size) CA.projects.forEach(p=>CA.picked.add(p.id));
+  $('#caSrc').innerHTML=CA.projects.length?`<div style="font-size:12.5px;color:var(--muted);margin-bottom:4px">이력으로 쓸 기존 프로젝트</div><div class="row" style="gap:14px;flex-wrap:wrap">${CA.projects.map(p=>`<label class="row" style="gap:6px;color:var(--ink)"><input type="checkbox" class="caP" value="${esc(p.id)}" ${CA.picked.has(p.id)?'checked':''} style="width:auto"> ${esc(p.name)} <span class="muted" style="font-size:12px">요구사항 ${p.requirements}</span></label>`).join('')}</div>`
+    :'<div class="dev" style="font-size:12.5px;border-left:3px solid var(--warn);padding:4px 8px;background:var(--warn-soft);border-radius:0 6px 6px 0">이 워크스페이스에 비교할 기존 프로젝트가 없습니다. 이력 없이 모든 요구사항을 신규로 보고 근거와 비용 검토 초안만 만듭니다. 기존 프로젝트를 같은 워크스페이스에 두면(상단 프로젝트 메뉴) 이력 대조가 됩니다.</div>';
+  $('#caSrc').querySelectorAll('.caP').forEach(c=>c.onchange=()=>{c.checked?CA.picked.add(c.value):CA.picked.delete(c.value);});
+  if(auto) caRun();
+}
+async function caRun(){
+  $('#caRun').disabled=true; $('#caGo').disabled=true; $('#caProg').textContent='이력 대조 중…';
+  try{
+    const {job}=await api('/api/comply/plan',{projects:(CA.projects||[]).filter(p=>CA.picked.has(p.id)).map(p=>p.id),ai:$('#caAi').checked,answered:$('#caAns').checked});
+    for(;;){ const j=await api('/api/comply/job/'+job);
+      if(j.done){ CA.plan=j.plan; break; }
+      $('#caProg').textContent=j.progress[1]?`${j.progress[2]} ${j.progress[0]}/${j.progress[1]}`:'이력 대조 중…'; await new Promise(r=>setTimeout(r,900)); }
+    $('#caProg').textContent=''; $('#caRun').textContent='다시 분석';
+    CA.tab=['same','changed','new','locked'].find(t=>caRows(t).length)||'same'; caDraw();
+  }catch(e){ $('#caProg').textContent=''; toast(e.message); }
+  $('#caRun').disabled=false;
+}
+function caRows(t){ const R=CA.plan.rows; return t==='locked'?R.filter(r=>r.locked):R.filter(r=>!r.locked&&r.match===t); }
+function caCount(){ const n=CA.plan.rows.filter(r=>r.on).length; $('#caGo').disabled=!n; $('#caGo').textContent=n?`선택한 ${n}건 반영`:'반영'; }
+function caDraw(){
+  const P=CA.plan, S_=P.summary, B=$('#caBody'), tabs=[['same','이력과 동일'],['changed','이력에서 변경'],['new','신규'],['locked','이미 회신']];
+  const how={id:'고객 ID 일치',text:'문장 일치',similar:'유사 문장'};
+  let h=`<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><span class="chip">${P.mode==='ai'?'AI '+esc(P.model||''):'이력 대조 · 규칙'}</span>${P.sources.map(x=>`<span class="chip">${esc(x.name)} — 요구사항 ${x.requirements} · 회신 ${x.answered}</span>`).join('')}<span class="chip">회신 제안 ${S_.proposed}건</span>${S_.ai?`<span class="chip">AI 판단 ${S_.ai}건</span>`:''}</div>
+    ${P.ai_status?`<div class="muted" style="font-size:12.5px;margin-bottom:8px">${esc(P.ai_status)}</div>`:''}
+    <div class="d2tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" data-t="${k}" aria-selected="${CA.tab===k}">${l} ${caRows(k).length}</button>`).join('')}</div>`;
+  const R=caRows(CA.tab);
+  const note={same:'이전 프로젝트와 문장이 같아 당시 회신을 그대로 제안합니다.',changed:'문장이 바뀌어 이전 회신을 그대로 쓸 수 없습니다. 바뀐 부분을 확인하세요.',new:'기존 프로젝트에 없는 요구사항입니다. 상태를 비워 두면 Open 으로 남고 근거·비용 검토만 저장됩니다.',locked:'이미 회신한 요구사항입니다. 상태·코멘트·편차는 바꾸지 않고, 비어 있는 근거·비용 검토만 채웁니다.'}[CA.tab];
+  h+=R.length?`<div class="row" style="gap:8px;margin-bottom:6px"><label class="row" style="gap:6px;font-size:12.5px;color:var(--ink)"><input type="checkbox" id="caAll" ${R.every(r=>r.on)?'checked':''} style="width:auto"> 이 탭 모두 선택</label><span class="muted" style="font-size:12.5px">${note}</span></div>`
+    +R.map(r=>{ const s=r.source, lk=r.locked;
+      return `<div class="cac ${r.on?'':'off'}" data-i="${esc(r.id)}"><div class="row" style="gap:8px;flex-wrap:wrap"><input type="checkbox" class="caOn" aria-label="${esc(r.id)} 반영" ${r.on?'checked':''} style="width:auto;height:auto"><span class="id">${esc(r.id)}</span>${r.native_id?`<span class="chip">${esc(r.native_id)}</span>`:''}${r.asil?`<span class="chip">ASIL ${esc(r.asil)}</span>`:''}<span class="chip">${r.mode==='ai'?'AI':'규칙'}</span>${s?`<span class="chip">${esc(s.project_name)} ${esc(s.id)} · ${how[s.match]||''}${r.match==='changed'?` ${Math.round(s.similarity*100)}%`:''}</span><span class="chip">이전 회신: ${esc(s.status||'없음')}</span><span class="chip">${esc(s.down_text)}</span>`:''}</div>
+        <div class="src">${r.match==='changed'&&s?wordDiff(s.text,r.text):esc(r.text)}</div>
+        ${r.match==='changed'&&s&&(s.comment||s.deviation)?`<div class="prev">이전 코멘트: ${esc(s.comment||'—')}${s.deviation?`\n이전 편차: ${esc(s.deviation)}`:''}</div>`:''}
+        ${r.related&&r.related.length?`<div class="prev">관련 이력\n${r.related.map(x=>`· ${esc(x.project_name)} ${esc(x.id)} (${esc(x.status||'회신 없음')}, ${esc(x.down_text)}) ${esc(x.text.slice(0,120))}`).join('\n')}</div>`:''}
+        <div class="cag"><div><label>Compliance Status</label><select data-k="status" ${lk?'disabled':''}><option value="">Open (비움)</option>${P.statuses.map(x=>`<option ${x===r.status?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
+          <div><label>코멘트</label><textarea data-k="comment" ${lk?'disabled':''}>${esc(r.comment)}</textarea></div><div><label>편차 · 대안</label><textarea data-k="deviation" ${lk?'disabled':''}>${esc(r.deviation)}</textarea></div></div>
+        <div class="cag2"><div><label>근거</label><textarea data-k="basis">${esc(r.basis)}</textarea></div>
+          <div><label>비용 영향</label><select data-k="cost"><option value="">—</option>${Object.entries(P.cost_levels).map(([k,l])=>`<option value="${k}" ${r.cost===k?'selected':''}>${l}</option>`).join('')}</select></div>
+          <div><label>비용 검토</label><textarea data-k="cost_note">${esc(r.cost_note)}</textarea></div></div></div>`; }).join('')
+    :'<div class="empty">해당하는 요구사항이 없습니다</div>';
+  B.innerHTML=h; B.scrollTop=0;
+  B.querySelectorAll('.d2tabs [data-t]').forEach(b=>b.onclick=()=>{CA.tab=b.dataset.t;caDraw();});
+  if($('#caAll')) $('#caAll').onchange=e=>{ R.forEach(r=>r.on=e.target.checked); caDraw(); };
+  B.querySelectorAll('.cac').forEach(c=>{ const r=P.rows.find(x=>x.id===c.dataset.i);
+    c.querySelector('.caOn').onchange=e=>{ r.on=e.target.checked; c.classList.toggle('off',!r.on); if($('#caAll')) $('#caAll').checked=R.every(x=>x.on); caCount(); };
+    c.querySelectorAll('[data-k]').forEach(el=>{ const f=()=>{ r[el.dataset.k]=el.value; }; el.oninput=f; el.onchange=f; }); });
+  caCount();
+}
+async function caApply(){
+  const R=CA.plan.rows.filter(r=>r.on); $('#caGo').disabled=true;
+  try{
+    const r=await api('/api/comply/apply',{rows:R.map(x=>({id:x.id,mode:x.mode,status:x.status,comment:x.comment,deviation:x.deviation,basis:x.basis,cost:x.cost,cost_note:x.cost_note,source:x.source?{project_name:x.source.project_name,id:x.source.id}:null}))});
+    $('#dlgCa').close(); CM.data=null; await loadState(); view={kind:'stage',sid:'SYS1'}; stageTab='cm'; render();
+    toast(`${r.updated}건 반영 — 회신 ${r.status}건 · 비용 검토 ${r.cost}건`);
+  }catch(e){ toast(e.message); caCount(); }
+}
+
 // ---------------- PDF -> Word ----------------
 async function pdfToWord(f, btn, mode){
   if(!f) return; const label=btn.textContent; btn.disabled=true; btn.textContent='변환 중…';
@@ -2354,13 +2449,15 @@ function drawCM(st){
       <span class="spacer"></span><span class="cmwho" id="cmWho" aria-live="polite"></span><button class="btn sm" id="cmHist">변경 이력</button><button class="btn sm" id="cmViz" aria-expanded="${!CM.noViz}">${CM.noViz?'그래프 보기':'그래프 숨기기'}</button></div>
     ${CM.noViz?'':cmCharts(M)}
     <div class="cmsum" style="margin-bottom:10px">${M.statuses.map(x=>chip(x.label,S_.counts[x.label]||0,x.color)).join('')}${chip('Open',S_.counts.Open||0,M.open_color)}</div>
+    <div class="muted" style="font-size:12.5px;margin-bottom:10px">비용 검토: ${Object.entries(M.cost_levels).reverse().map(([k,l])=>`<span class="cost ${k}">${l}</span> ${S_.cost[k]||0}`).join(' · ')} · 미검토 ${S_.cost['']||0}</div>
     <div class="filters">${M.docs.length>1?`<select id="cmDoc" aria-label="문서"><option value="">전체 문서</option>${M.docs.map(d=>`<option ${CM.doc===d?'selected':''}>${esc(d)}</option>`).join('')}</select>`:''}
       <input id="cmQ" placeholder="검색 (ID, 요구사항, 코멘트)" value="${esc(CM.q)}" style="flex:1;min-width:160px">
       <label class="row" style="font-size:12.5px;color:var(--muted);gap:5px"><input type="checkbox" id="cmIss" ${CM.issues?'checked':''}> 사유 누락만</label>
       ${can?`<span class="cmbulk"><span id="cmN">선택 0건</span><select id="cmBulk" class="btn" aria-label="선택한 요구사항에 일괄 적용" disabled><option value="">일괄 적용…</option>${M.statuses.map(x=>`<option>${esc(x.label)}</option>`).join('')}<option value="Open">Open (비움)</option></select></span>`:''}
+      ${can?'<button class="btn primary" id="cmAuto" title="기존 프로젝트의 회신·개발 이력으로 회신 초안, 근거, 비용 검토를 만듭니다">이력·AI 로 채우기</button>':''}
       <span class="spacer"></span><a class="btn" id="cmX" href="/api/compliance/xlsx?doc=${encodeURIComponent(CM.doc)}" title="Excel 로 내보내기">Excel 내보내기</a>${can?'<button class="btn" id="cmImp" title="내보낸 Excel 을 고친 뒤 다시 읽어 들입니다">Excel 가져오기</button><input type="file" id="cmFile" accept=".xlsx" hidden>':''}<button class="btn" id="cmRq" title="고객 ReqIF 파일에 회신 기입">ReqIF</button></div>
     <div class="wtw" id="cmw"></div>
-    <div class="muted" style="font-size:12px;margin-top:6px">${can?'상태는 목록에서 고르고, 코멘트·편차·담당·고객 회신 칸은 눌러서 적습니다 (Ctrl+Enter 저장, Esc 취소). 편차 조건 수용은 편차 내용, 코멘트 조건 수용·부분 수용·수용 불가·확인 필요·해당 없음은 코멘트가 있어야 합니다. 저장할 때마다 아이디·일시가 칸 아래에 찍히고 변경 이력에 남으며, 다른 사람이 편집 중인 칸은 색 테두리와 아이디로 표시됩니다. 회신 내용은 요구사항 변경이 아니므로 하위 항목을 Suspect 로 만들지 않습니다.':'읽기 전용입니다.'}</div>`;
+    <div class="muted" style="font-size:12px;margin-top:6px">${can?'상태는 목록에서 고르고, 코멘트·편차·근거·비용 검토·담당·고객 회신 칸은 눌러서 적습니다 (Ctrl+Enter 저장, Esc 취소). 편차 조건 수용은 편차 내용, 코멘트 조건 수용·부분 수용·수용 불가·확인 필요·해당 없음은 코멘트가 있어야 합니다. 저장할 때마다 아이디·일시가 칸 아래에 찍히고 변경 이력에 남으며, 다른 사람이 편집 중인 칸은 색 테두리와 아이디로 표시됩니다. 회신 내용은 요구사항 변경이 아니므로 하위 항목을 Suspect 로 만들지 않습니다.':'읽기 전용입니다.'}</div>`;
   body.querySelectorAll('[data-f]').forEach(b=>{const go=()=>{CM.status=CM.status===b.dataset.f?'':b.dataset.f;drawCM(st);}; b.onclick=go; if(b.tagName!=='BUTTON') b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}};});
   $('#cmViz').onclick=()=>{CM.noViz=!CM.noViz;drawCM(st);};
   $('#cmHist').onclick=()=>cmHistory('');
@@ -2369,6 +2466,7 @@ function drawCM(st){
   $('#cmQ').oninput=e=>{CM.q=e.target.value;cmRows(st);};
   $('#cmIss').onchange=e=>{CM.issues=e.target.checked;cmRows(st);};
   $('#cmRq').onclick=()=>reqifDlg(st);
+  if($('#cmAuto')) $('#cmAuto').onclick=()=>openComply();
   if($('#cmBulk')) $('#cmBulk').onchange=async e=>{const v=e.target.value; if(!v||!CM.sel.size) return; await cmSave(st,[...CM.sel],{status:v}); };
   if($('#cmImp')){ $('#cmImp').onclick=()=>$('#cmFile').click(); $('#cmFile').onchange=e=>{const f=e.target.files[0]; e.target.value=''; if(f) cmImport(st,f);}; }
   cmRows(st);
@@ -2391,22 +2489,24 @@ async function cmImport(st,f){
 }
 function cmRows(st){
   const M=CM.data, can=atLeast('engineer'), q=CM.q.trim().toLowerCase(), cls=Object.fromEntries(M.statuses.map(x=>[x.label,x.color]));
-  const rows=M.rows.filter(r=>(!CM.status||(r.status||'Open')===CM.status||(CM.status==='Open'&&!(r.status in cls)))&&(!CM.issues||r.issue)&&(!q||[r.id,r.native_id,r.text,r.comment,r.deviation,r.owner,r.customer_response].join(' ').toLowerCase().includes(q)));
+  const rows=M.rows.filter(r=>(!CM.status||(r.status||'Open')===CM.status||(CM.status==='Open'&&!(r.status in cls)))&&(!CM.issues||r.issue)&&(!q||[r.id,r.native_id,r.text,r.comment,r.deviation,r.owner,r.customer_response,r.basis,r.cost_note].join(' ').toLowerCase().includes(q)));
   const shown=new Set(rows.map(r=>r.id)); for(const id of [...CM.sel]) if(!shown.has(id)) CM.sel.delete(id);
   const stamp=(r,k)=>{const m=(r.meta||{})[k]; return m&&m.by&&r[k]?`<span class="cmstamp" data-hist="${esc(r.id)}" title="${esc(r.id)} 변경 이력 보기">${esc(m.by)} · ${esc((m.at||'').slice(0,16))}</span>`:'';};
   const txt=(r,k,ph)=>`<td class="txt ${can?'ed':''} ${r.issue&&((k==='deviation'&&r.issue.includes('편차'))||(k==='comment'&&r.issue.includes('코멘트')))?'need':''}" data-k="${k}">${r[k]?esc(r[k]):`<span class="ph">${r.issue&&((k==='deviation'&&r.issue.includes('편차'))||(k==='comment'&&r.issue.includes('코멘트')))?esc(r.issue):ph}</span>`}${stamp(r,k)}</td>`;
   let sec=null, h='';
   for(const r of rows){
-    if(r.section!==sec){ sec=r.section; h+=`<tr class="grp"><td colspan="9">${esc(sec||'—')}</td></tr>`; }
+    if(r.section!==sec){ sec=r.section; h+=`<tr class="grp"><td colspan="12">${esc(sec||'—')}</td></tr>`; }
     const known=r.status in cls;
     h+=`<tr data-r="${esc(r.id)}"><td>${can?`<input type="checkbox" class="cmc" aria-label="${esc(r.id)} 선택" ${CM.sel.has(r.id)?'checked':''} style="width:auto;height:auto;margin-right:6px">`:''}<span class="id" data-open="${esc(r.id)}" style="cursor:pointer">${esc(r.id)}</span>${r.native_id?`<span class="nid">${esc(r.native_id)}</span>`:''}</td>
       <td class="rtx">${esc(r.text)}</td><td style="min-width:0">${esc(r.asil||'')}</td>
       <td data-k="status"><span class="cmst ${known?'':'open'}"><i ${cmVar(known?cls[r.status]:M.open_color)}></i>${can?`<select aria-label="${esc(r.id)} 상태"><option value="">Open</option>${M.statuses.map(x=>`<option ${x.label===r.status?'selected':''} title="${esc(x.ko)}">${esc(x.label)}</option>`).join('')}${r.status&&!known?`<option selected>${esc(r.status)}</option>`:''}</select>`:esc(r.status||'Open')}</span>${r.status?stamp({...r,status:1},'status'):''}</td>
-      ${txt(r,'comment','—')}${txt(r,'deviation','—')}<td class="${can?'ed':''}" data-k="owner">${esc(r.owner)||'<span class="ph">—</span>'}${stamp(r,'owner')}</td>${txt(r,'customer_response','—')}
+      ${txt(r,'comment','—')}${txt(r,'deviation','—')}${txt(r,'basis','—')}
+      <td data-k="cost">${can?`<select aria-label="${esc(r.id)} 비용 영향"><option value="">—</option>${Object.entries(M.cost_levels).map(([k,l])=>`<option value="${k}" ${r.cost===k?'selected':''}>${l}</option>`).join('')}</select>`:(r.cost?`<span class="cost ${esc(r.cost)}">${esc(M.cost_levels[r.cost]||r.cost)}</span>`:'<span class="ph">—</span>')}</td>${txt(r,'cost_note','—')}
+      <td class="${can?'ed':''}" data-k="owner">${esc(r.owner)||'<span class="ph">—</span>'}${stamp(r,'owner')}</td>${txt(r,'customer_response','—')}
       <td class="ids">${r.trace.map(t=>`<span class="id" data-open="${esc(t)}" style="--c:${tcolor(S.byId[t]?.type)};cursor:pointer">${esc(t)}</span>`).join(' ')||'<span class="ph">—</span>'}</td></tr>`;
   }
   const w=$('#cmw');
-  w.innerHTML=`<table class="wt cm"><thead><tr><th>${can?'<input type="checkbox" id="cmAll" aria-label="보이는 행 모두 선택" style="width:auto;height:auto;margin-right:6px">':''}ID</th><th>고객 요구사항</th><th>ASIL</th><th class="rq">Compliance Status</th><th>코멘트 (Supplier Comment)</th><th>편차 · 대안 (Deviation)</th><th>담당</th><th>고객 회신</th><th>추적</th></tr></thead><tbody>${h||'<tr><td colspan="9" class="muted" style="padding:20px">해당하는 요구사항이 없습니다</td></tr>'}</tbody></table>`;
+  w.innerHTML=`<table class="wt cm"><thead><tr><th>${can?'<input type="checkbox" id="cmAll" aria-label="보이는 행 모두 선택" style="width:auto;height:auto;margin-right:6px">':''}ID</th><th>고객 요구사항</th><th>ASIL</th><th class="rq">Compliance Status</th><th>코멘트 (Supplier Comment)</th><th>편차 · 대안 (Deviation)</th><th>근거 (Basis)</th><th>비용 영향</th><th>비용 검토</th><th>담당</th><th>고객 회신</th><th>추적</th></tr></thead><tbody>${h||'<tr><td colspan="12" class="muted" style="padding:20px">해당하는 요구사항이 없습니다</td></tr>'}</tbody></table>`;
   if(CM.keep){ [w.scrollTop,w.scrollLeft]=CM.keep; CM.keep=null; }
   w.querySelectorAll('[data-open]').forEach(e=>e.onclick=ev=>{ev.stopPropagation();openItem(e.dataset.open);});
   w.querySelectorAll('[data-hist]').forEach(e=>e.onclick=ev=>{ev.stopPropagation();cmHistory(e.dataset.hist);});
@@ -2419,6 +2519,9 @@ function cmRows(st){
   w.querySelectorAll('.cmst select').forEach(sel=>{const id=sel.closest('tr').dataset.r;
     sel.onfocus=()=>cmSetCell(id+'|status'); sel.onblur=()=>{ if(LIVE.cell===id+'|status') cmSetCell(''); };
     sel.onchange=()=>{LIVE.cell='';cmSave(st,[id],{status:sel.value});};});
+  w.querySelectorAll('td[data-k="cost"] select').forEach(sel=>{const id=sel.closest('tr').dataset.r;
+    sel.onfocus=()=>cmSetCell(id+'|cost'); sel.onblur=()=>{ if(LIVE.cell===id+'|cost') cmSetCell(''); };
+    sel.onchange=()=>{LIVE.cell='';cmSave(st,[id],{cost:sel.value});};});
   w.querySelectorAll('td.ed').forEach(td=>td.onclick=()=>{
     if(td.classList.contains('editing')) return;
     const id=td.parentElement.dataset.r, k=td.dataset.k, row=M.rows.find(r=>r.id===id), old=td.innerHTML;
