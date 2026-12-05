@@ -314,6 +314,13 @@ def command(repo: Repo, cfg: dict, q: str, ctx: dict) -> dict | None:
     return None
 
 
+def is_single_command(q: str) -> bool:
+    """One short instruction ("SYS1 전개해줘"). A request with several parts or conditions is for the agent,
+    which can plan; the rule parser would pick one keyword and do only that."""
+    q = q.strip()
+    return len(q) <= 45 and not re.search(r",|그리고|하고\s|한 다음|한 뒤|후에|다음에|까지|면\s|중에서|찾아", q)
+
+
 def _cmd(reply: str, actions: list | None = None) -> dict:
     return {"mode": "command", "reply": reply, "actions": actions or []}
 

@@ -14,7 +14,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import arch, assistant, changes, compliance, derive_ai, dynamic, evidence, gate, notify, ops, releases, reuse, safety, rtm, reqif, schedule, sources, sup, testruns, units, workproducts
+from . import agent, arch, assistant, changes, compliance, derive_ai, dynamic, evidence, gate, notify, ops, releases, reuse, safety, rtm, reqif, schedule, sources, sup, testruns, units, workproducts
 from .auth import COOKIE, ROLE_LABEL, ROLES, Auth, AuthError, is_loopback, rank
 from .audit import run_audit, suggest_links
 from .config import load_config
@@ -29,7 +29,7 @@ LOCK = threading.Lock()
 
 
 # Minimum role per POST path (anything not listed needs "engineer"). /api/plan/* checks rights per task.
-POST_ROLE = {"/api/chat": "viewer", "/api/auth/logout": "viewer", "/api/auth/password": "viewer",
+POST_ROLE = {"/api/chat": "viewer", "/api/agent/start": "viewer", "/api/agent/decide": "viewer", "/api/agent/stop": "viewer", "/api/auth/logout": "viewer", "/api/auth/password": "viewer",
              "/api/plan/task": "viewer", "/api/plan/task/delete": "viewer", "/api/plan/baseline": "viewer",
              "/api/plan/template": "viewer", "/api/plan/meta": "manager", "/api/baseline": "manager",
              "/api/ai/settings": "admin", "/api/users": "admin", "/api/users/update": "admin", "/api/users/reset": "admin",
@@ -278,6 +278,8 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                             return self._send(200, f.read_bytes(), "application/octet-stream",
                                               {"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(f.name)}"})
                     return self._send(404, {"error": "not found"})
+                if path.startswith("/api/agent/job/"):
+                    return self._send(200, agent.view(path.rsplit("/", 1)[-1], user["username"] if (auth_on and user) else ""))
                 if path.startswith("/api/derive/job/"):
                     return self._send(200, derive_ai.job(path.rsplit("/", 1)[-1]))
                 if path.startswith("/api/rtm"):
@@ -651,6 +653,28 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                     b = self._json_body()
                     with LOCK:
                         return self._send(200, changes.to_cr(repo, cfg, b["import_id"], b.get("ids") or [], who, b.get("title", "")))
+                if path.startswith("/api/agent/"):
+                    b = self._json_body()
+                    me = who or {"username": "local", "name": "local", "role": "admin"}       # sign-in off: this PC's user
+                    if path == "/api/agent/start":
+                        # a clear typed command, or no LLM connected: answered at once, as before
+                        q = str((b.get("messages") or [{}])[-1].get("content", ""))
+                        llm_on = assistant.status(cfg)["mode"] == "llm"
+                        cmd = None
+                        if not llm_on or assistant.is_single_command(q):      # several parts or conditions: the agent plans it
+                            with LOCK:
+                                cmd = assistant.command(repo, cfg, q, b.get("context") or {})
+                        if cmd:
+                            return self._send(200, {"instant": cmd})
+                        if not llm_on:
+                            return self._send(200, {"instant": assistant.chat(repo, cfg, b.get("messages", []), b.get("context") or {})})
+                        return self._send(200, {"job": agent.start(repo, cfg, LOCK, me, b.get("messages", []), b.get("context") or {},
+                                                                    bool(b.get("confirm_all")))})
+                    if path == "/api/agent/decide":
+                        return self._send(200, agent.decide(b.get("job", ""), bool(b.get("approve")), user))
+                    if path == "/api/agent/stop":
+                        return self._send(200, agent.stop(b.get("job", ""), user))
+                    return self._send(404, {"error": "not found"})
                 if path == "/api/chat":     # read-only and possibly slow (LLM): do not hold the write lock
                     b = self._json_body()
                     return self._send(200, assistant.chat(repo, cfg, b.get("messages", []), b.get("context") or {}))

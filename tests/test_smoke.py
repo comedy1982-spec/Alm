@@ -1429,6 +1429,120 @@ def test_command_window():
         assert not any("auto" in a for a in cl) and all(a["label"] for a in cl)
 
 
+def test_agent_loop():
+    """AI agent: tool steps run by themselves, deciding steps wait for approval, roles hold, errors go back to the model."""
+    import threading
+    from ecualm import agent as AG
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td); write_default_config(root)
+        cfg, repo, lock = load_config(root), Repo(root), threading.Lock()
+        import_document(repo, cfg, SAMPLES / "CRS_eLSD_ECU_rev1.0.docx", doc="CRS", rev="1.0", mode="crs")
+        eng = {"username": "kim", "name": "김", "role": "engineer"}
+        viewer = {"username": "v", "name": "v", "role": "viewer"}
+        seen = []
+
+        def model(script):
+            it = iter(script)
+
+            def call(system, convo):
+                seen.append((system, [dict(m) for m in convo]))
+                x = next(it)
+                x = x(convo) if callable(x) else x
+                return x if isinstance(x, str) else json.dumps(x, ensure_ascii=False)
+            return call
+
+        def wait(jid, states=("done", "error", "waiting")):
+            for _ in range(600):
+                j = AG.view(jid)
+                if j["state"] in states:
+                    return j
+                time.sleep(0.02)
+            raise AssertionError("agent did not finish: " + j["state"])
+
+        first_sys2 = lambda convo: json.loads(convo[-1]["content"].split("] ", 1)[1])["items"][0]["id"]
+        say = [{"role": "user", "content": "고객 요구사항을 전개하고 첫 요구사항 문장을 다듬어줘"}]
+        jid = AG.start(repo, cfg, lock, eng, say, {"stage": "SYS1"}, call=model([
+            {"say": "현황 확인", "tool": "status", "args": {}},
+            {"say": "SYS.2 로 전개", "tool": "derive", "args": {"from": "SYS1", "to": "SYS2"}},
+            {"say": "없는 도구", "tool": "nope", "args": {}},
+            {"say": "잘못된 단계", "tool": "list_items", "args": {"stage": "XXX"}},
+            {"say": "SYS.2 목록", "tool": "list_items", "args": {"stage": "SYS2", "limit": 3}},
+            lambda c: {"say": "문장 다듬기", "tool": "edit_item", "args": {"id": first_sys2(c), "text": "제어기는 잠금 토크를 100 ms 이내에 목표값의 90% 까지 올려야 한다."}},
+            "```json\n{\"final\": \"전개 185건, 문장 1건 수정\"}\n```"]))
+        j = wait(jid)
+        assert j["state"] == "waiting" and j["pending"]["tool"] == "edit_item" and j["pending"]["before"] and "100 ms" in j["pending"]["after"]
+        st = [(s["tool"], s["state"]) for s in j["steps"]]
+        assert st == [("status", "done"), ("derive", "done"), ("nope", "error"), ("list_items", "error"), ("list_items", "done"), ("edit_item", "waiting")]
+        n = len(repo.items(type_="CRS"))
+        assert f"신규 {n}건" in j["steps"][1]["summary"] and len(repo.items(type_="SYS2")) == n
+        target = j["pending"]["args"]["id"]
+        before = repo.get(target)["text"]
+        assert "[화면] 지금 보고 있는 단계: SYS1" in seen[0][1][-1]["content"] and "derive" in seen[0][0] and "승인 필요" in seen[0][0]
+        assert "[도구 오류]" in seen[3][1][-1]["content"] and "[도구 결과]" in seen[2][1][-1]["content"]
+        AG.decide(jid, True)
+        j = wait(jid, ("done", "error"))
+        assert j["state"] == "done" and j["final"] == "전개 185건, 문장 1건 수정" and j["changed"] and j["steps"][-1]["state"] == "done"
+        assert repo.get(target)["text"] != before and repo.get(target)["version"] == 2
+        # refused: nothing changes and the model is told
+        jid = AG.start(repo, cfg, lock, eng, say, {}, call=model([
+            {"say": "승인 시도", "tool": "set_status", "args": {"ids": [target], "status": "approved"}},
+            lambda c: {"final": "건너뜀: " + c[-1]["content"][:4]}]))
+        wait(jid); AG.decide(jid, False); j = wait(jid, ("done",))
+        assert j["steps"][0]["state"] == "refused" and j["final"] == "건너뜀: [거절]" and repo.get(target)["status"] != "approved" and not j["changed"]
+        # approved by the user, but the approval criteria still hold: reported, not forced
+        jid = AG.start(repo, cfg, lock, eng, say, {}, call=model([
+            {"say": "승인", "tool": "set_status", "args": {"ids": [target], "status": "approved"}}, {"final": "끝"}]))
+        wait(jid); AG.decide(jid, True); j = wait(jid, ("done",))
+        assert "1건 실패" in j["steps"][0]["summary"] and repo.get(target)["status"] != "approved"
+        # "ask before every change": additive steps wait too
+        jid = AG.start(repo, cfg, lock, eng, say, {}, confirm_all=True, call=model([
+            {"say": "전개", "tool": "derive", "args": {"from": "SYS2", "to": "SWE1"}}, {"final": "끝"}]))
+        j = wait(jid)
+        assert j["state"] == "waiting" and j["pending"]["what"].startswith("SYS2 → SWE1") and not repo.items(type_="SWE1")
+        AG.stop(jid); j = wait(jid, ("done",))
+        assert j["steps"][0]["state"] == "refused" and not repo.items(type_="SWE1") and "중지" in j["final"]
+        # a viewer's agent can read but not change
+        jid = AG.start(repo, cfg, lock, viewer, say, {}, call=model([
+            {"say": "전개", "tool": "derive", "args": {"from": "SYS2", "to": "SWE1"}},
+            {"say": "조회", "tool": "list_items", "args": {"stage": "SYS2", "filter": "missing_required", "limit": 2}},
+            {"final": "권한이 없어 전개하지 못했습니다"}]))
+        j = wait(jid, ("done",))
+        assert [s["state"] for s in j["steps"]] == ["denied", "done"] and not repo.items(type_="SWE1") and "권한" in seen[-2][1][-1]["content"]
+        # other tools, and a model that never stops
+        jid = AG.start(repo, cfg, lock, eng, say, {}, call=model([
+            {"say": "채우기", "tool": "fill_column", "args": {"stage": "SYS2", "ids": [target], "column": "release", "value": "B-Sample"}},
+            {"say": "리스크 필드", "tool": "record", "args": {"kind": "RSK"}},
+            {"say": "리스크", "tool": "record", "args": {"kind": "RSK", "title": "공급 지연", "fields": {"description": "x", "category": "공급사", "probability": "3", "impact": "3"}}},
+            {"say": "열기", "tool": "open", "args": {"screen": "rel"}},
+            {"say": "영향", "tool": "impact", "args": {"id": target}},
+            {"say": "보고서", "tool": "impact_report", "args": {}},
+            {"say": "감사", "tool": "audit", "args": {"limit": 3}}, {"say": "릴리스", "tool": "releases", "args": {}},
+            {"say": "열", "tool": "columns", "args": {"stage": "SYS2"}}, {"say": "검색", "tool": "search", "args": {"query": "토크"}},
+            {"say": "항목", "tool": "get_item", "args": {"id": target}},
+            {"say": "링크", "tool": "create_item", "args": {"type": "SWE1", "text": "SW 는 토크 명령을 10 ms 주기로 갱신해야 한다.", "parent": target, "role": "refines"}},
+            {"final": "끝"}]))
+        j = wait(jid, ("done", "error"))
+        assert [s["state"] for s in j["steps"]] == ["done"] * 5 + ["error"] + ["done"] * 6, [(s["tool"], s["state"], s["summary"]) for s in j["steps"]]
+        assert "개정으로 바뀐" in j["steps"][5]["summary"]                       # no revision yet: the tool says so
+        assert repo.get(target)["attrs"]["release"] == "B-Sample" and j["actions"] == [{"type": "nav", "kind": "rel", "label": "릴리스 현황 열기"}]
+        import_document(repo, cfg, SAMPLES / "CRS_eLSD_ECU_rev1.1.docx", doc="CRS", rev="1.1", mode="crs")
+        jid = AG.start(repo, cfg, lock, eng, say, {}, call=model([{"say": "보고서", "tool": "impact_report", "args": {}}, {"final": "끝"}]))
+        j = wait(jid, ("done", "error"))
+        assert j["steps"][0]["state"] == "done" and "재검토" in j["steps"][0]["summary"] and j["actions"][0]["kind"] == "changes"
+        jid = AG.start(repo, cfg, lock, eng, say, {}, call=lambda s, c: json.dumps({"say": "또", "tool": "status", "args": {}}))
+        j = wait(jid, ("done",))
+        assert len(j["steps"]) == AG.MAX_STEPS and "단계 한도" in j["final"]
+
+        def boom(s, c):
+            raise RuntimeError("HTTP 401")
+        j = wait(AG.start(repo, cfg, lock, eng, say, {}, call=boom), ("error",))
+        assert "401" in j["error"]
+        assert AG.parse("그냥 글")["final"] == "그냥 글" and AG.parse('{"reply": "a"}')["final"] == "a"
+        from ecualm import assistant as A
+        assert A.is_single_command("SYS1 전개해줘") and A.is_single_command("변경된 요구사항의 impact analysis를 만들어줘")
+        assert not A.is_single_command("고객 요구사항을 SW 요구사항까지 전개하고, 영향 분석을 만들어줘") and not A.is_single_command("SYS2 에서 릴리스가 빈 요구사항을 찾아 채워줘")
+
+
 if __name__ == "__main__":
     test_assistant_local_and_llm()
     test_revision_flow()
@@ -1458,4 +1572,5 @@ if __name__ == "__main__":
     test_source_compare_figures_reasons_order()
     test_server_replaces_old_instance_and_reports_stale_code()
     test_command_window()
+    test_agent_loop()
     print("OK")

@@ -344,6 +344,14 @@ details.front[open]>summary{margin-bottom:8px;color:var(--ink)}
 #bellN.urg{background:var(--err)}
 .lk.nt{cursor:pointer;align-items:flex-start}.lk.nt:hover,.lk.nt:focus{background:var(--soft);outline:none}
 #staleBar{position:sticky;top:0;z-index:50;background:var(--warn);color:#111;padding:8px 16px;font-size:13px;text-align:center}
+.agsteps{list-style:none;margin:4px 0 8px;padding:0;font-size:12.5px}
+.agsteps li{display:flex;gap:7px;padding:3px 0;align-items:flex-start}
+.agsteps .ic{flex:0 0 16px;height:16px;border-radius:50%;font-size:10px;line-height:16px;text-align:center;background:var(--soft);color:var(--muted);margin-top:2px}
+.agsteps li.done .ic{background:var(--ok);color:#fff}.agsteps li.error .ic,.agsteps li.denied .ic{background:var(--err);color:#fff}
+.agsteps li.waiting .ic{background:var(--warn);color:#111}.agsteps li.running .ic{background:var(--accent);color:#fff}
+.agsteps b{font-weight:600}.agsteps .res{display:block;color:var(--muted);font-size:12px}.agsteps .res.bad{color:var(--err)}
+.agask{border:1px solid var(--warn);border-radius:8px;padding:9px 11px;margin:6px 0;font-size:13px;background:var(--warn-soft)}
+.agask .pv{margin-top:6px;font-size:12.5px;background:var(--panel);border-radius:6px;padding:6px 8px;overflow-wrap:anywhere}
 .dynwrap{overflow-x:auto}
 svg.dyn{display:block;max-width:none}
 svg.dyn .dl{stroke:var(--line);stroke-width:1.5;stroke-dasharray:4 4}
@@ -682,7 +690,7 @@ table.hm td.over{background:var(--err-soft)!important;color:var(--err);font-weig
 <aside class="ai" id="ai" hidden aria-label="AI 어시스턴트">
   <div class="ah"><b>AI 명령 창</b><span class="chip" id="aiMode">…</span><span class="spacer"></span>
     <button class="btn sm" id="aiPop" title="새 창으로 열기">새 창 ↗</button><button class="btn sm" id="aiSet" title="AI 설정" aria-label="AI 설정">⚙</button><button class="btn sm" id="aiClear" title="대화 지우기">지우기</button><button class="btn sm" id="aiClose" aria-label="닫기">✕</button></div>
-  <div class="actx"><label><input type="checkbox" id="aiCtxOn" checked> 화면 문맥 포함</label><span id="aiCtx"></span></div>
+  <div class="actx"><label><input type="checkbox" id="aiCtxOn" checked> 화면 문맥 포함</label><label title="켜면 전개·링크·생성 같은 추가 작업도 실행 전에 물어봅니다. 꺼도 문장 수정과 상태 변경은 항상 물어봅니다."><input type="checkbox" id="aiAskAll"> 모든 변경 전 확인</label><span id="aiCtx"></span></div>
   <div class="msgs" id="aiMsgs" aria-live="polite"></div>
   <div class="sugg" id="aiSugg"></div>
   <form id="aiForm"><textarea id="aiIn" placeholder="예: SYS1 전개해줘 · 변경된 요구사항의 영향 분석 만들어줘 — Enter 전송" aria-label="메시지"></textarea><button class="btn primary" id="aiSend">전송</button></form>
@@ -1630,8 +1638,7 @@ function renderAiMode(){
   el.className='chip '+(s.mode==='llm'?'approved':'');
   const llm=s.mode==='llm';
   const cmds=['SYS1 전개해줘','변경된 요구사항의 영향 분석 만들어줘','추적 매트릭스 열어줘'];
-  const q=cmds.concat(llm?['현황을 요약하고 다음에 할 일을 알려줘','선택한 요구사항을 원자적·검증 가능한 문장으로 고쳐줘','감사 결과를 요약해줘']
-             :['현황','감사','Suspect','FAIL','도움말']);
+  const q=llm?['고객 요구사항을 SW 요구사항까지 전개하고 결과를 요약해줘','SYS.2 에서 필수 항목이 빠진 요구사항을 찾아 릴리스를 B-Sample 로 채워줘','최근 개정의 영향 분석을 만들고 영향이 큰 변경을 문제 기록으로 등록해줘','선택한 요구사항을 검증 가능한 문장으로 고쳐줘','감사 결과를 보고 지금 고칠 수 있는 것을 처리해줘']:cmds.concat(['현황','감사','Suspect','FAIL','도움말']);
   $('#aiSugg').innerHTML=q.map(t=>`<button type="button">${esc(t)}</button>`).join('');
   $('#aiSugg').querySelectorAll('button').forEach(b=>b.onclick=()=>aiSend(b.textContent));
 }
@@ -1660,10 +1667,38 @@ function renderAiMsgs(){
   const box=$('#aiMsgs');
   if(!AI.hist.length){box.innerHTML=`<div class="msg bot">${mdLite('말로 시키면 바로 실행합니다. 현재 화면과 선택한 아이템을 문맥으로 함께 봅니다.\n- **SYS1 전개해줘** — 다음 단계로 전개\n- **변경된 요구사항의 영향 분석 만들어줘** — 최근 개정의 영향 분석 보고서\n- **SYS2-PWR-0003 영향 분석** · **추적 매트릭스 열어줘** · **현황** · **감사**\n- 그 밖의 질문은 AI 가 답하고, AI 가 제안한 변경은 버튼을 눌러야 실행됩니다. `도움말` 로 전체 명령을 볼 수 있습니다.')}</div>`;return;}
   box.innerHTML=AI.hist.map((m,mi)=>m.role==='user'?`<div class="msg user">${esc(m.content)}</div>`:
-    `<div class="msg bot"><div class="mode">${m.mode==='llm'?'AI':m.mode==='error'?'오류':m.mode==='command'?'명령':m.mode==='result'?'실행 결과':'로컬 명령'}</div>${mdLite(m.content)}${(m.actions||[]).length?`<div class="acts">${m.actions.map((a,ai)=>`<div class="act"><button class="btn sm ${a.done?'':'primary'}" data-act="${mi}|${ai}" ${a.done||STATIC?'disabled':''}>${a.done?'✓ ':''}${esc(a.label)}</button>${a.done?'':actPreview(a)}</div>`).join('')}</div>`:''}</div>`).join('')+(AI.busy?'<div class="typing">답변 작성 중…</div>':'');
+    m.mode==='agent'?agentMsg(m,mi):`<div class="msg bot"><div class="mode">${m.mode==='llm'?'AI':m.mode==='error'?'오류':m.mode==='command'?'명령':m.mode==='result'?'실행 결과':'로컬 명령'}</div>${mdLite(m.content)}${(m.actions||[]).length?`<div class="acts">${m.actions.map((a,ai)=>`<div class="act"><button class="btn sm ${a.done?'':'primary'}" data-act="${mi}|${ai}" ${a.done||STATIC?'disabled':''}>${a.done?'✓ ':''}${esc(a.label)}</button>${a.done?'':actPreview(a)}</div>`).join('')}</div>`:''}</div>`).join('')+(AI.busy?'<div class="typing">답변 작성 중…</div>':'');
   box.querySelectorAll('[data-open]').forEach(e=>{e.onclick=()=>openInMain(e.dataset.open);e.onkeydown=ev=>{if(ev.key==='Enter')openInMain(e.dataset.open);};});
   box.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{const [mi,ai]=b.dataset.act.split('|').map(Number);runAction(AI.hist[mi].actions[ai],b);});
+  box.querySelectorAll('[data-ag]').forEach(b=>b.onclick=()=>agentDecide(b.dataset.job,b.dataset.ag));
   box.scrollTop=box.scrollHeight;
+}
+// ---- agent run: live steps, approval card, final answer
+const AG_ICON={done:'✓',running:'…',waiting:'?',refused:'–',error:'!',denied:'!'};
+function agentMsg(m,mi){
+  const steps=(m.steps||[]).map(s=>`<li class="${s.state}"><span class="ic" aria-hidden="true">${AG_ICON[s.state]||'·'}</span><span><b>${esc(s.say||s.what)}</b>${s.say&&s.what&&s.tool!=='status'?`<span class="muted"> — ${esc(s.what)}</span>`:''}${s.summary?`<span class="res ${s.state==='error'||s.state==='denied'?'bad':''}">${esc(s.summary)}</span>`:''}</span></li>`).join('');
+  const p=m.pending, live=m.state==='running'||m.state==='waiting';
+  const card=p?`<div class="agask"><b>실행할까요?</b> ${esc(p.what)}${p.after!=null?`<div class="pv">${wordDiff(p.before||'',p.after||'')}</div>`:p.tool==='set_status'||p.tool==='edit_item'?'':`<div class="pv mono">${esc(JSON.stringify(p.args)).slice(0,300)}</div>`}
+    <div class="row" style="margin-top:8px;gap:6px"><button class="btn sm primary" data-ag="yes" data-job="${esc(m.job)}">승인</button><button class="btn sm" data-ag="no" data-job="${esc(m.job)}">건너뛰기</button><span class="spacer"></span><button class="btn sm" data-ag="stop" data-job="${esc(m.job)}">전체 중지</button></div></div>`:'';
+  return `<div class="msg bot agent"><div class="mode">AI 에이전트${m.state==='error'?' · 오류':''}</div>${steps?`<ol class="agsteps">${steps}</ol>`:''}${card}
+    ${live&&!p?`<div class="typing">${m.steps?.length?'다음 단계를 정하는 중…':'요청을 살펴보는 중…'} <button class="btn sm" data-ag="stop" data-job="${esc(m.job)}">중지</button></div>`:''}
+    ${m.content?mdLite(m.content):''}${(m.actions||[]).length?`<div class="acts">${m.actions.map((a,ai)=>`<div class="act"><button class="btn sm" data-act="${mi}|${ai}">${esc(a.label)}</button></div>`).join('')}</div>`:''}</div>`;
+}
+async function agentDecide(job,what){
+  try{ await api(what==='stop'?'/api/agent/stop':'/api/agent/decide',{job,approve:what==='yes'}); }catch(e){ toast(e.message); }
+}
+async function agentWatch(m){
+  let seen=0;
+  for(;;){
+    let j; try{ j=await api('/api/agent/job/'+encodeURIComponent(m.job)); }catch(e){ m.state='error'; m.content='⚠ '+e.message; break; }
+    const done=j.steps.filter(s=>s.state==='done'&&!['status','search','get_item','list_items','audit','impact','releases','columns','open'].includes(s.tool)).length;
+    Object.assign(m,{steps:j.steps,pending:j.pending,state:j.state});
+    if(done>seen){ seen=done; await loadState(); if(!isChatWin()&&LIVE_AUTO?.()) render(); notifyOthers(); }   // the screen follows the agent's changes
+    if(j.state==='done'||j.state==='error'){ m.content=j.state==='error'?'⚠ '+j.error:j.final; m.actions=j.actions||[]; break; }
+    renderAiMsgs(); await new Promise(r=>setTimeout(r,j.state==='waiting'?600:900));
+  }
+  m.pending=null; AI.busy=false; aiSave(); if(m.steps?.some(s=>s.state==='done')){ await load(); notifyOthers(); } renderAiMsgs();
+  const nav=(m.actions||[]).find(a=>a.type==='nav'); if(nav&&m.state!=='error') runAction(nav,null,false);
 }
 function openInMain(id){if(isChatWin()){try{BC&&BC.postMessage({type:'open',id});}catch(e){} toast(`메인 창에서 ${id} 를 열었습니다`);} else openItem(id);}
 function aiNav(v){ if(isChatWin()){ try{BC.postMessage({type:'nav',view:v});}catch(e){} } else { view=v; render(); } }
@@ -1694,7 +1729,9 @@ async function aiSend(text){
   if(STATIC){toast('읽기 전용 스냅샷에서는 대화를 쓸 수 없습니다');return;}
   AI.hist.push({role:'user',content:text}); AI.busy=true; renderAiMsgs(); $('#aiIn').value='';
   try{
-    const r=await api('/api/chat',{messages:AI.hist.map(m=>({role:m.role,content:m.content})),context:$('#aiCtxOn').checked?currentCtx():{}});
+    const st=await api('/api/agent/start',{messages:AI.hist.filter(m=>m.content).map(m=>({role:m.role,content:m.content})),context:$('#aiCtxOn').checked?currentCtx():{},confirm_all:$('#aiAskAll').checked});
+    if(st.job){ const m={role:'assistant',mode:'agent',job:st.job,steps:[],state:'running',content:'',actions:[]}; AI.hist.push(m); AI.busy=false; renderAiMsgs(); AI.busy=true; await agentWatch(m); return; }
+    const r=st.instant;
     const m={role:'assistant',content:r.reply,actions:r.actions||[],mode:r.mode}; AI.hist.push(m);
     AI.busy=false; aiSave(); renderAiMsgs();
     for(const a of m.actions.filter(x=>x.auto)) await runAction(a,null,true);      // what the user typed as a command runs at once
