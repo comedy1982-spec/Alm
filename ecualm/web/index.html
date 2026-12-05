@@ -307,6 +307,15 @@ body.win header .strip,body.win #btnImport,body.win #btnXlsx,body.win #btnAudit,
 .svi .top{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:3px}
 .svi .t{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .pvwhy,.pvref{font-size:11.5px;color:var(--muted);margin-top:5px}.pvwhy b,.pvref b{color:var(--ink);font-weight:600}
+.svtcap{font-weight:600;font-size:12.5px;margin:2px 0 4px}
+.svtwrap{max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+table.svt{border-collapse:collapse;width:100%;font-size:12px;line-height:1.4}
+table.svt th,table.svt td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:3px 7px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+table.svt tr:last-child>*{border-bottom:0}table.svt tr>*:last-child{border-right:0}
+table.svt th{background:var(--soft);font-weight:600;white-space:nowrap}
+table.svt tr:first-child th{position:sticky;top:0}
+table.svt.twocol tr>*:last-child{width:100%}table.svt.twocol tr:not(:first-child) th{color:var(--muted);background:none}
+table.svt .chg{background:var(--warn-soft)}table.svt tr.newrow>*{background:var(--ok-soft)}
 .svi .why{font-size:11.5px;color:var(--muted);margin-top:4px;border-top:1px dashed var(--line);padding-top:3px}
 .svi .why b{color:var(--ink);font-weight:600}
 .svi .lnk{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:5px;font-size:11.5px}
@@ -673,6 +682,7 @@ table.hm td.over{background:var(--err-soft)!important;color:var(--err);font-weig
     <button class="btn" id="btnTests" title="테스트 세션 · 결과 · 증빙 · 시험 대시보드">시험</button>
     <button class="btn" id="btnPlan" title="ASPICE MAN.3 일정·공수 (WBS · 간트 · 공수 부하 · EVM)">일정·공수</button>
     <button class="btn" id="btnAi" title="AI 명령 창 — 말로 시키기: 전개, 영향 분석, 화면 열기, 질문 (Ctrl+K)" aria-expanded="false">AI 명령</button>
+    <button class="btn" id="btnSrc" title="가져온 원문(PDF)과 ALM 항목을 나란히 놓고 대조 · 개정 비교 · 그림/표 연결">원문 대조</button>
     <button class="btn" id="btnRel" title="릴리스별 배정 · 승인 · 검증 현황">릴리스</button>
     <button class="btn" id="btnRtm" title="요구사항 추적 매트릭스 (RTM) — 고객 요구사항부터 시험까지 한 표로, 단계 간 교차표">추적 매트릭스</button>
     <button class="btn" id="btnWb" title="두 단계를 나란히 놓고 드래그로 추적 링크 연결">링크 작업대</button>
@@ -1057,6 +1067,7 @@ function viewStage(){
   if(stageTab==='cm'&&st.id!=='SYS1') stageTab='doc';
   $('#content').innerHTML=`<div class="bar"><div><h1>${esc(st.aspice)} ${esc(st.name)}</h1><div class="sub">${c.total}건 · 승인 ${c.status.approved||0} · 초안 ${c.status.draft||0}${c.suspect?` · <span style="color:var(--err)">Suspect ${c.suspect}</span>`:''}</div></div><span class="spacer"></span>
      ${STATIC?'':prev.map(p=>`<button class="btn" data-dv="${p.id}|${st.id}">← ${p.aspice}에서 전개</button>`).join('')}
+     ${!STATIC&&(S.imports||[]).length&&['SYS1','SYS2','SWE1','HWE1'].includes(st.id)?'<button class="btn" id="stSrc" title="가져온 원문과 항목을 나란히 대조">원문 대조</button>':''}
      ${!STATIC&&st.id==='SYS1'&&atLeast('engineer')?'<button class="btn" id="ruOpen" title="다른 프로젝트의 고객 요구사항과 비교해, 같은 요구사항의 SYS.2 이하를 가져옵니다">기존 프로젝트 재사용</button>':''}
      ${STATIC||!nexts.length?'':`<button class="btn primary" id="dvOpen">다음 단계로 전개 →</button>`}
      ${STATIC?'':`<a class="btn" href="/api/export/docx/${st.id}?mode=${docMode}">Word</a>`}</div>
@@ -1065,6 +1076,7 @@ function viewStage(){
   $('#content').querySelectorAll('[data-dv]').forEach(b=>b.onclick=()=>{const [f,t]=b.dataset.dv.split('|');openDerive(f,[t]);});
   if($('#dvOpen')) $('#dvOpen').onclick=()=>openDerive(st.id,nexts);
   if($('#ruOpen')) $('#ruOpen').onclick=openReuse;
+  if($('#stSrc')) $('#stSrc').onclick=()=>{ const mine=[...new Set(S.items.filter(i=>st.types.includes(i.type)&&i.doc).map(i=>i.doc).filter(d=>(S.imports||[]).some(x=>x.doc===d)))]; mine.length===1?openSource(mine[0]):pickSource(); };
   ({doc:stageDoc,table:stageTable,cm:stageCompliance,canvas:stageCanvas,dyn:stageDyn,units:stageUnits,board:stageBoard,trace:stageTrace,quality:stageQuality})[stageTab](st,its);
 }
 async function stageDoc(st,its){
@@ -1890,6 +1902,15 @@ $('#btnRtm').onclick=()=>{view={kind:'rtm'};render();};
 $('#btnBell').onclick=bellOpen; $('#ntClose').onclick=()=>$('#dlgNt').close();
 $('#ntSeen').onclick=async()=>{ try{ await api('/api/notify/seen',{}); await bellRefresh(); bellOpen(); }catch(e){ toast(e.message); } };
 $('#ruClose').onclick=()=>$('#dlgReuse').close(); $('#ruRun').onclick=ruCompare; $('#ruApply').onclick=ruApply; $('#ruScope').onchange=()=>{ if(RU.d) ruCompare(); };
+async function pickSource(){ // one document: open it; several: ask which
+  const docs=[...new Set((S.imports||[]).map(i=>i.doc))];
+  if(!docs.length){ toast('가져온 문서가 없습니다 — "요구사항 가져오기"로 문서를 먼저 가져오세요'); return; }
+  if(docs.length===1){ openSource(docs[0]); return; }
+  const cur=view.kind==='source'?view.doc:docs[0];
+  const v=await formDlg({title:'원문 대조 — 문서 선택',ok:'열기',fields:[{k:'doc',label:'문서',type:'select',value:cur,options:docs.map(d=>{const n=(S.imports||[]).filter(i=>i.doc===d).length;return [d,`${d} — 개정 ${n}개`];})}]});
+  if(v) openSource(v.doc);
+}
+$('#btnSrc').onclick=pickSource;
 $('#btnRel').onclick=()=>{view={kind:'rel'};render();};
 (function initChatWin(){ if(location.hash==='#chat'){ document.body.classList.add('chatwin'); document.title='ECU ALM — AI'; setTimeout(()=>{aiToggle(true);try{BC&&BC.postMessage({type:'ctx-req'});}catch(e){}},0); } })();
 (function initFromHash(){ const m=location.hash.match(/^#wb=?([A-Z0-9,]*)/i); if(m){ document.body.classList.add('win'); WB.panes=(m[1]?m[1].split(','):['SWE1']).map(sid=>({sid,q:'',dom:'',only:false})); view={kind:'wb'}; } else { const s=location.hash.match(/^#stage=([A-Z0-9]+)/); if(s) view={kind:'stage',sid:s[1]}; } })();
@@ -2510,6 +2531,16 @@ function svLinkRow(i){
   return `<div class="lnk"><span class="muted">${media?'참조하는 요구사항':'참조 그림·표'}</span>${L.map(x=>`<span class="id" data-jump="${esc(x)}" style="--c:${tcolor(S.byId[x]?.type)};cursor:pointer" title="${esc((S.byId[x]?.title||S.byId[x]?.text||'').slice(0,120))}">${esc(S.byId[x]?.attrs?.native_id||x)}</span>`).join('')||'<span class="muted">없음</span>'}
     ${can?`<button class="btn sm" data-lk="${esc(i.id)}">${SV.link?.from===i.id?'연결 끝내기':media?'요구사항 연결':'그림·표 연결'}</button>`:''}</div>`;
 }
+function svTable(i,old){ // a table stays a table: caption, header row, row labels; changed cells marked against `old`
+  const g=i.grid||[]; if(!g.length) return `<div class="t">${esc(i.text)}</div>`;
+  const cols=Math.max(...g.map(r=>r.length)), og=old?.grid, kv=cols===2&&g.length<=12;
+  const head=!kv||/^(항목|구분|item|parameter|name|이름|신호|no\.?|id)$/i.test((g[0][0]||'').trim());
+  const cell=(t,r,c,tag)=>{const was=og?(og[r]?.[c]??null):undefined, ch=og&&was!==t;
+    return `<${tag}${ch?` class="chg" title="${was==null?'새 칸':'이전: '+esc(was)}"`:''}>${ch&&was?wordDiff(was,t):esc(t)}</${tag}>`;};
+  const body=g.map((row,r)=>`<tr${og&&!og[r]?' class="newrow"':''}>${row.map((t,c)=>cell(t,r,c,(head&&r===0)||(kv&&c===0)?'th':'td')).join('')}</tr>`).join('');
+  const gone=og&&og.length>g.length?`<div class="muted" style="font-size:11.5px">삭제된 행 ${og.length-g.length}개: ${og.slice(g.length).map(r=>esc(r.join(' | '))).join(' / ').slice(0,200)}</div>`:'';
+  return `<div class="svtcap">${esc(i.caption||'표')}<span class="muted"> · ${g.length}행 × ${cols}열</span></div><div class="svtwrap"><table class="svt${kv?' twocol':''}">${body}</table></div>${gone}`;
+}
 function svThumb(i){ return i.type==='FIG'&&i.file?`<img class="svthumb" src="${asset(i.file)}" alt="${esc(i.caption||'그림')}" loading="lazy">`:''; }
 function svList(){
   const R=SV.B, q=SV.q.trim().toLowerCase();
@@ -2518,7 +2549,7 @@ function svList(){
     if(i.type==='HDG') return `<div class="svh" data-i="${esc(i.id)}">${esc(i.text)}</div>`;
     return `<div class="svi ${SV.sel===i.id?'sel':''} ${st} ${SV.link&&svPickable(i.id)?'pick':''}" data-i="${esc(i.id)}"><div class="top"><span class="id" style="--c:${tcolor(i.type)}">${esc(i.native_id||i.id)}</span>${i.native_id?`<span class="muted mono" style="font-size:11px">${esc(i.id)}</span>`:''}
       ${st==='chg'?`<span class="chip warn">${i.type==='FIG'?'이번 개정 그림 변경':'이번 개정 변경'}</span>`:st==='new'?'<span class="chip new">신규</span>':''}${cur?`<span class="chip ${cur.status}">${esc(cur.status)}</span>`:''}${R.missing.has(i.id)?`<span class="chip" title="원문에서 ${i.type==='FIG'?'그림 영역을':'문장을'} 찾지 못함">위치 없음</span>`:''}
-      <span class="spacer"></span><button class="btn sm" data-det="${esc(i.id)}" title="항목 상세">상세</button></div>${svThumb(i)}<div class="t">${esc(i.type==='FIG'?(i.caption||'(캡션 없는 그림)'):i.text)}</div>${svWhy(i)}${svLinkRow(i)}</div>`;}).join('')||'<div class="muted" style="padding:12px">해당 항목 없음</div>';
+      <span class="spacer"></span><button class="btn sm" data-det="${esc(i.id)}" title="항목 상세">상세</button></div>${svThumb(i)}${i.type==='TBL'?svTable(i):`<div class="t">${esc(i.type==='FIG'?(i.caption||'(캡션 없는 그림)'):i.text)}</div>`}${svWhy(i)}${svLinkRow(i)}</div>`;}).join('')||'<div class="muted" style="padding:12px">해당 항목 없음</div>';
 }
 function svPickable(id){ // in link mode: what the clicked item may be linked to
   const it=S.byId[id], from=S.byId[SV.link?.from]; if(!it||!from||id===from.id) return false;
@@ -2549,6 +2580,7 @@ function svChanges(){ // compare mode: everything that changed, in the order of 
   return out.map(([id,st])=>{const b=B.byId[id], a=A.byId[id], i=b||a;
     const fig=i.type==='FIG';
     const body=fig?`<div class="svfig">${a?.file?`<figure><figcaption>이전</figcaption><img src="${asset(a.file)}" alt="이전 그림"></figure>`:''}${b?.file?`<figure><figcaption>새 개정</figcaption><img src="${asset(b.file)}" alt="새 그림"></figure>`:''}</div><div class="t">${esc(i.caption||'')}</div>`
+      :i.type==='TBL'&&i.grid?.length?svTable(i,a&&b?a:null)
       :`<div class="t">${a&&b?wordDiff(a.text,b.text):esc(i.text)}</div>`;
     return `<div class="svi ${st==='del'?'':st} ${SV.sel===id?'sel':''}" data-i="${esc(id)}" style="${st==='del'?'border-left-color:var(--err)':''}"><div class="top"><span class="chip ${C[st]}">${fig&&st==='chg'?'그림 변경':L[st]}</span><span class="id" style="--c:${tcolor(i.type)}">${esc(i.native_id||id)}</span>${i.native_id?`<span class="muted mono" style="font-size:11px">${esc(id)}</span>`:''}<span class="muted" style="font-size:11px">${esc(i.section||'')}</span><span class="spacer"></span>${S.byId[id]?`<button class="btn sm" data-det="${esc(id)}">상세</button>`:''}</div>${body}${svWhy(i)}${svLinkRow(i)}</div>`;}).join('');
 }

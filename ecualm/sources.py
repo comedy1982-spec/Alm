@@ -169,6 +169,8 @@ def items_at(repo, iid: str, cfg: dict | None = None) -> list[dict]:
         if it["type"] in ("FIG", "TBL"):
             row.update(caption=ha.get("caption", ""), file=ha.get("file", ""), sha=ha.get("sha", ""),
                        render=ha.get("render", ""))
+        if it["type"] == "TBL":
+            row["grid"] = [[(c.get("t", "") if isinstance(c, dict) else str(c)) for c in r] for r in (ha.get("grid") or [])][:60]
         out.append(row)
     out.sort(key=lambda x: x["ord"])
     return out
@@ -214,7 +216,7 @@ def _hint(loc: str) -> list[int]:
     return list(range(a, b + 1))
 
 
-CACHE = "locs4"          # bump when what locate() returns changes, so old caches are rebuilt
+CACHE = "locs6"          # bump when what locate() returns changes, so old caches are rebuilt
 
 
 def _figure_regions(page) -> list[list[float]]:
@@ -291,6 +293,7 @@ def locate(repo, iid: str, force: bool = False, cfg: dict | None = None) -> dict
         pages = [_page_chars(p) for p in doc]
         regions = [_figure_regions(p) for p in doc]
         heights = [p.rect.height for p in doc]
+        tables = _table_regions(doc)
     used = set()
     # concatenated stream so a requirement may run over a page break
     stream, owner, offs = "", [], []
@@ -299,7 +302,23 @@ def locate(repo, iid: str, force: bool = False, cfg: dict | None = None) -> dict
         stream += s
         owner += [(pi, b) for b in bx]
     cursor = 0
+    placed = _place_tables(items, tables, heights)             # tables by their grid on the page, not by text search
     for it in items:
+        if it["id"] in placed:
+            out["locs"][it["id"]] = placed[it["id"]]
+            k = stream.find(_norm(it.get("caption") or "")[:20], cursor) if len(_norm(it.get("caption") or "")) >= 4 else -1
+            if k >= 0:                                         # the caption line belongs to the table too
+                cap = _norm(it["caption"])
+                bx = [b for pi, b in owner[k:k + len(cap)] if pi == owner[k][0]]
+                if abs(owner[k][0] - placed[it["id"]][0]["page"]) <= 1:
+                    tgt = next((L for L in out["locs"][it["id"]] if L["page"] == owner[k][0]), None)
+                    box = [[round(min(b[0] for b in bx), 1), round(min(b[1] for b in bx), 1), round(max(b[2] for b in bx), 1), round(max(b[3] for b in bx), 1)]]
+                    if tgt:
+                        tgt["rects"] += box
+                    else:
+                        out["locs"][it["id"]].insert(0, {"page": owner[k][0], "rects": box})
+                    cursor = k
+            continue
         if it["type"] == "TBL":                                # cells are joined with " | " in the item text
             rows = [_norm(r.replace("|", "")) for r in it["text"].split("\n") if r.strip()]
             t = "".join(rows)
@@ -351,6 +370,80 @@ def locate(repo, iid: str, force: bool = False, cfg: dict | None = None) -> dict
     repo.con.execute("INSERT INTO source_cache VALUES(?,?,?,?) ON CONFLICT(import_id, kind) DO UPDATE SET data=excluded.data, at=excluded.at",
                      (iid, CACHE, json.dumps(out, ensure_ascii=False), time.time()))
     repo.con.commit()
+    return out
+
+
+def _table_regions(doc) -> list[dict]:
+    """Every table found on the pages: where it is and what its cells say."""
+    out = []
+    for pi, page in enumerate(doc):
+        try:
+            tabs = page.find_tables().tables
+        except Exception:
+            continue
+        try:
+            rules = [g["rect"] for g in page.get_drawings() if g["rect"].width > 30 or g["rect"].height > 12]
+        except Exception:
+            rules = []
+        for t in sorted(tabs, key=lambda t: t.bbox[1]):
+            try:
+                cells = [_norm(c or "") for row in t.extract() for c in row]
+            except Exception:
+                continue
+            cells = [c for c in cells if c]
+            if not cells:
+                continue
+            x0, y0, x1, y1 = t.bbox
+            # the detected box hugs the text; the drawn borders and shading show how far the table really goes
+            for r in rules:
+                if r.y0 >= y0 - 6 and r.y1 <= y1 + 6 and r.x1 > x0 and r.x0 < x1 and r.width < 0.98 * page.rect.width:
+                    x0, x1 = min(x0, r.x0), max(x1, r.x1)
+                    y0, y1 = min(y0, r.y0), max(y1, r.y1)
+            out.append({"page": pi, "box": [round(v, 1) for v in (x0, y0, x1, y1)], "cells": cells, "text": "".join(cells)})
+    return out
+
+
+def _place_tables(items, tables, heights) -> dict:
+    """Table item -> its region(s). Regions are taken in document order; a table that continues on the
+    next page takes the following region too when that region holds the rest of its cells."""
+    top = [0.0]
+    for h in heights:
+        top.append(top[-1] + h)
+    out, nxt = {}, 0
+    tbls = [i for i in sorted(items, key=lambda x: x["ord"]) if i["type"] == "TBL"]
+    for it in tbls:
+        cells = [_norm(c) for row in (it.get("grid") or []) for c in ([x.get("t", "") for x in row] if row and isinstance(row[0], dict) else row)]
+        if not cells:
+            cells = [_norm(c) for r in it["text"].split("\n") for c in r.split("|")]
+        cells = [c for c in cells if c]
+        if not cells:
+            continue
+        want = set(cells)
+
+        def score(reg):            # share of the region's cells that are cells of this table
+            hit = sum(1 for c in reg["cells"] if c in want or any(c in w or w in c for w in want if len(c) >= 6 and len(w) >= 6))
+            return hit / len(reg["cells"])
+        best = None
+        for k in range(nxt, min(len(tables), nxt + 12)):         # look a little ahead: a region may belong to no item
+            sc = score(tables[k])
+            cover = sum(1 for c in want if c in tables[k]["text"]) / len(want)
+            val = sc * 0.6 + cover * 0.4 - (k - nxt) * 0.03
+            if sc >= 0.6 and (best is None or val > best[0]):
+                best = (val, k)
+        if best is None:
+            continue
+        k = best[1]
+        locs = [{"page": tables[k]["page"], "rects": [tables[k]["box"]]}]
+        got = set(c for c in want if c in tables[k]["text"])
+        k += 1
+        while k < len(tables) and len(got) < len(want):          # continued on the next page
+            reg = tables[k]
+            more = set(c for c in want - got if c in reg["text"])
+            if reg["page"] != locs[-1]["page"] + 1 or reg["box"][1] > 0.35 * heights[reg["page"]] or score(reg) < 0.6 or len(more) < 0.5 * len(reg["cells"]):
+                break
+            locs.append({"page": reg["page"], "rects": [reg["box"]]}); got |= more; k += 1
+        nxt = k
+        out[it["id"]] = locs
     return out
 
 

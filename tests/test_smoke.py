@@ -1543,6 +1543,30 @@ def test_agent_loop():
         assert not A.is_single_command("고객 요구사항을 SW 요구사항까지 전개하고, 영향 분석을 만들어줘") and not A.is_single_command("SYS2 에서 릴리스가 빈 요구사항을 찾아 채워줘")
 
 
+def test_tables_located_by_grid():
+    """Tables that share the same header text are each found at their own place on the original pages."""
+    from ecualm import sources as SR
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td); write_default_config(root)
+        cfg, repo = load_config(root), Repo(root)
+        src = SAMPLES / "CRS_eLSD_ECU_rev1.0.docx"
+        s = import_document(repo, cfg, src, doc="CRS", rev="1.0", mode="crs")
+        SR.keep_source(repo, s["import_id"], src)
+        L = SR.locate(repo, s["import_id"], force=True, cfg=cfg)
+        T = [i for i in L["items"] if i["type"] == "TBL"]
+        assert len(T) > 40 and all(t["id"] in L["locs"] for t in T) and all(t["grid"] and isinstance(t["grid"][0][0], str) for t in T)
+        first = [(L["locs"][t["id"]][0]["page"], tuple(L["locs"][t["id"]][0]["rects"][0])) for t in T]
+        assert len(set(first)) == len(first)                                     # no two tables on the same region
+        flow = [(p, r[1]) for p, r in first]
+        assert flow == sorted(flow)                                              # in document order
+        uc = [t for t in T if "UC-0" in (t["caption"] or "")]                    # same "항목 | 내용" header in every one
+        assert len(uc) >= 5 and len({tuple(t["grid"][0]) for t in uc}) == 1
+        for t in uc:
+            box = L["locs"][t["id"]][0]["rects"][0]
+            assert box[2] - box[0] > 300                                         # the whole table, not just its text
+            assert len(L["locs"][t["id"]][0]["rects"]) == 2                      # table + its caption line
+
+
 if __name__ == "__main__":
     test_assistant_local_and_llm()
     test_revision_flow()
@@ -1573,4 +1597,5 @@ if __name__ == "__main__":
     test_server_replaces_old_instance_and_reports_stale_code()
     test_command_window()
     test_agent_loop()
+    test_tables_located_by_grid()
     print("OK")

@@ -548,3 +548,5 @@ AI 명령 창의 ⚙ 에서 공급자(Anthropic API 또는 사내 OpenAI 호환 
 - **권한과 승인 기준은 그대로입니다.** 에이전트는 대화 중인 사용자의 권한으로만 실행하고, 승인(approved)은 승인 기준을 통과한 항목만 됩니다.
 - 한 번의 요청은 최대 14단계입니다. 짧은 한 문장 명령(`SYS1 전개해줘`)은 AI 를 거치지 않고 규칙으로 바로 실행합니다.
 - 도구: status, search, get_item, list_items, audit, impact, releases, columns, derive, link, create_item, fill_column, impact_report, record, edit_item, set_status, open (`ecualm/agent.py`).
+- **표는 표 모양 그대로, 제자리에.** 원문 대조에서 표는 원문 페이지에서 찾은 표 영역(셀 내용으로 대조, 문서 순서 유지)에 연결됩니다. 머리행이 같은 표가 여러 개여도 서로 섞이지 않고, 테두리 전체와 표 제목 줄이 함께 강조됩니다. 목록에서는 표 제목·크기와 함께 실제 표로 보여 주고(2열 표는 왼쪽 열을 항목 이름으로), 개정 비교에서는 바뀐 칸과 새 행을 표시합니다.
+- **원문 대조 여는 곳**: 상단 "원문 대조" 버튼, 그리고 SYS.1·SYS.2·SWE.1·HWE.1 화면 제목 옆 버튼. 문서가 여러 개면 고르는 창이 뜹니다.
