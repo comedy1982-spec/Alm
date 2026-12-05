@@ -1130,7 +1130,7 @@ async function stageDoc(st,its){
   const DM=st.canvas?canvasModel(st):null;
   if(DM&&DM.nodes.length&&docMode==='pam'){      // the architecture document carries its block diagram: movable, and every block opens what it is linked to
     const ro=!!STATIC||!atLeast('engineer'), h2=body.querySelector('h2'), box=document.createElement('div'); box.id='docDiagram';
-    box.innerHTML=`<h2 id="sec-diagram">블록도 <span class="chip">블록 ${DM.nodes.length}</span> <span class="chip">인터페이스 ${DM.edges.length}</span>${DM.edges.some(e=>e.attrs.assumed)?' <span class="chip warn" title="전개할 때 기본 구성으로 그린 인터페이스입니다. 검토해 고치거나 지우세요.">가정 인터페이스 '+DM.edges.filter(e=>e.attrs.assumed).length+' — 검토 필요</span>':''}</h2>
+    box.innerHTML=`<h2 id="sec-diagram">블록도 <span class="chip">블록 ${DM.nodes.length}</span> <span class="chip">인터페이스 ${DM.edges.length}</span>${DM.edges.some(e=>e.attrs.from_doc)?' <span class="chip">문서 표 기준 '+DM.edges.filter(e=>e.attrs.from_doc).length+'</span>':''}${DM.edges.some(e=>e.attrs.assumed)?' <span class="chip warn" title="전개할 때 기본 구성으로 그린 인터페이스입니다. 검토해 고치거나 지우세요.">가정 인터페이스 '+DM.edges.filter(e=>e.attrs.assumed).length+' — 검토 필요</span>':''}</h2>
       <div class="muted" style="font-size:12.5px;margin-bottom:6px">${ro?'':'블록을 끌어 옮기면 위치가 저장됩니다. '}블록이나 선을 누르면 연결된 인터페이스, 할당된 요구사항, 검증 TC 가 오른쪽에 나오고 ID 를 누르면 그 항목이 열립니다.</div>
       ${STATIC?'':`<div class="row" style="gap:8px;margin:0 0 8px"><span class="muted" style="font-size:12.5px">내보내기</span><a class="btn sm" href="/api/arch/${st.id}.svg" download title="블록도를 SVG 그림 파일로 저장 (브라우저, PowerPoint, Visio, draw.io 에서 열림)">SVG</a><a class="btn sm" href="/api/arch/${st.id}.xmi" download title="Sparx Enterprise Architect 로 가져올 XMI 2.1 파일 — EA 에서 Publish > Import Package from XMI">EA (XMI)</a></div>`}
       <div style="margin:0 0 8px"><div class="legend" aria-label="신호 분류 범례">${Object.entries(S.signal_classes||{}).map(([k,n])=>`<span><svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" class="edge ${k}" style="stroke:var(--sc-${k})" ${SC_DASH[k]?`stroke-dasharray="${SC_DASH[k]}"`:''}/></svg>${esc(n)}</span>`).join('')}</div></div>
@@ -1527,6 +1527,18 @@ function startWire(id,el){
 }
 function selectNode(id){CV.sel={kind:'node',id};refreshSel();broadcastCtx();}
 function refreshSel(){drawEdges();renderInsp();docInspExtra();}
+function inspDocInfo(){      // what the document tables say about the selected block or interface (pins, part constraints, safety mechanisms)
+  const el=$('#insp'), sel=CV.sel, it=sel&&S.byId[sel.id]; if(!el||!it) return; const a=it.attrs||{}; let h='';
+  const src=id=>`<span class="id" data-open="${esc(id)}" style="cursor:pointer">${esc(id)}</span>`;
+  if(a.from_doc) h+=`<div class="grp"><b>출처</b><div style="font-size:12.5px">고객 문서 ${esc(a.from_doc.caption)} ${src(a.from_doc.id)}${a.external?' · 외부 인터페이스':''}</div></div>`;
+  else if(a.assumed) h+=`<div class="grp"><b>출처</b><div style="font-size:12.5px"><span class="chip warn">가정</span> 전개할 때 기본 구성으로 그린 인터페이스 — 검토 필요</div></div>`;
+  if((a.pins||[]).length) h+=`<div class="grp"><b>커넥터 핀 (${a.pins.length}행)</b><div style="max-height:240px;overflow:auto"><table class="wt" style="font-size:12px"><thead><tr><th>커넥터</th><th>핀</th><th>신호</th><th>방향</th><th>전압/전류</th><th>비고</th></tr></thead><tbody>${a.pins.map(p=>`<tr><td>${esc(p.connector)}</td><td>${esc(p.pin)}</td><td>${esc(p.signal)}</td><td>${esc(p.direction)}</td><td>${esc(p.electrical)}</td><td>${esc(p.note)}</td></tr>`).join('')}</tbody></table></div></div>`;
+  if((a.constraints||[]).length) h+=`<div class="grp"><b>부품 제약 (${a.constraints.length})</b>${a.constraints.map(c=>`<div style="font-size:12.5px;margin:3px 0"><b>${esc(c.part)}</b> — ${esc(c.text)}${c.grade?` <span class="chip">${esc(c.grade)}</span>`:''}</div>`).join('')}</div>`;
+  if((a.mechanisms||[]).length) h+=`<div class="grp"><b>안전 메커니즘 (${a.mechanisms.length})</b><table class="wt" style="font-size:12px"><thead><tr><th>메커니즘</th><th>대상 고장</th><th>검출</th><th>반응</th><th>SG</th><th>구현</th></tr></thead><tbody>${a.mechanisms.map(m=>`<tr><td>${esc(m.name)}</td><td>${esc(m.fault)}</td><td>${esc(m.time)}</td><td>${esc(m.reaction)}</td><td>${esc(m.sg)}</td><td>${esc(m.impl)}</td></tr>`).join('')}</tbody></table></div>`;
+  if((a.doc_refs||[]).length) h+=`<div class="grp"><b>근거 문서 표</b>${a.doc_refs.map(r=>`<div style="font-size:12.5px;margin:2px 0">${src(r.id)} ${esc(r.caption)}</div>`).join('')}</div>`;
+  if(!h) return;
+  el.insertAdjacentHTML('beforeend',`<div id="inspDoc">${h}</div>`); bindOpen($('#inspDoc'));
+}
 function docInspExtra(){      // in the live document: jump from the selected block to its entry in the text
   const el=$('#insp'), sel=CV.sel; if(!CV.inDoc||!el||!sel||!S.byId[sel.id]) return;
   const target=[...document.querySelectorAll('#stageBody [data-open]')].find(e=>e.dataset.open===sel.id&&!e.closest('#docDiagram'));
@@ -1611,6 +1623,7 @@ function renderInsp(){
   el.querySelectorAll('[data-open]').forEach(x=>x.onclick=()=>openItem(x.dataset.open));
   el.querySelectorAll('[data-sel]').forEach(x=>x.onclick=()=>{const it=S.byId[x.dataset.sel];CV.sel={kind:it?.type==='IF'?'edge':'node',id:x.dataset.sel};refreshSel();if(CV.sel.kind==='node')document.querySelector(`#cvst .node[data-node="${CSS.escape(x.dataset.sel)}"]`)?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});});
   el.querySelectorAll('[data-wave]').forEach(x=>x.onclick=()=>{CV.wave=x.dataset.wave;renderWave($('#wave'),S.byId[CV.wave]);$('#wave').scrollIntoView({block:'nearest',behavior:'smooth'});});
+  inspDocInfo();
 }
 
 // ---------------- WAVEFORM VIEWER (HWE.3 / SWE.6 / SYS.4 evidence) ----------------

@@ -133,9 +133,9 @@ DEFAULT_CONFIG: dict = {
     # Default block diagram of those elements: where each is placed (column, row) and the interfaces drawn between
     # them when both ends exist (derive SYS2 → SYS3). Drafts to review; set your own in alm.json ("sys3_diagram").
     "sys3_diagram": {
-        "layout": {"전원 회로 (PMIC)": [0, 0], "통신 트랜시버": [0, 1], "제어기 MCU": [1, 1], "구동 드라이버": [2, 1],
-                   "하드웨어 안전 차단 경로 (Shut-off Path)": [2, 0], "액추에이터 및 센서": [3, 1], "PCB 및 하우징": [0, 2],
-                   "기구부 및 커넥터": [3, 2]},
+        "layout": {"기구부 및 커넥터": [0, 1], "전원 회로 (PMIC)": [1, 0], "통신 트랜시버": [1, 2], "제어기 MCU": [2, 1],
+                   "하드웨어 안전 차단 경로 (Shut-off Path)": [3, 0], "구동 드라이버": [3, 1], "액추에이터 및 센서": [3, 2],
+                   "PCB 및 하우징": [0, 3]},
         "interfaces": [
             ["전원 회로 (PMIC)", "제어기 MCU", "power", "MCU 전원", ["5V", "3.3V", "리셋"]],
             ["전원 회로 (PMIC)", "구동 드라이버", "power", "드라이버 전원", ["배터리 전압"]],

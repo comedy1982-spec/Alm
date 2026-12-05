@@ -1082,7 +1082,32 @@ def test_sys3_block_diagram():
         r = derive(repo, cfg, "SYS2", "SYS3")
         blocks = {i["title"]: i for i in repo.items(type_="SYS3")}
         ifs = repo.items(type_="IF")
-        assert r["diagram"]["placed"] == len(blocks) >= 5 and len(r["diagram"]["interfaces"]) == len(ifs) >= 6
+        assert r["diagram"]["placed"] == len(blocks) >= 5 and len(r["diagram"]["interfaces"]) + len(r["tables"]["interfaces"]) == len(ifs) >= 6
+        # tables of the customer document are carried into SYS.3: connector pins, states, part constraints, safety mechanisms
+        from ecualm import dynamic
+        Tb = r["tables"]
+        assert set(Tb["tables"]) == {"connector", "states", "parts", "mechanisms", "voltage"} and Tb["pins"] == 20
+        con = blocks["기구부 및 커넥터"]
+        assert con["id"] in Tb["elements"] and len(con["attrs"]["pins"]) == 20 and con["attrs"]["pins"][0]["signal"] == "KL30"
+        assert "C1 (2핀), C2 (20핀)" in con["text"] and con["attrs"]["doc_refs"][0]["id"] == Tb["tables"]["connector"][0]
+        doc_ifs = {i["title"]: i for i in ifs if i["attrs"].get("from_doc")}
+        assert set(doc_ifs) == {"차량 전원", "CAN1 (Chassis)", "CAN2 (PT)", "모터 상 출력", "센서 전원", "TMR SPI", "홀 센서", "아날로그 센서 입력"}
+        sup = doc_ifs["차량 전원"]
+        assert sup["attrs"]["from"] == con["id"] and sup["attrs"]["to"] == blocks["전원 회로 (PMIC)"]["id"] and sup["attrs"]["signal_class"] == "power"
+        assert sup["attrs"]["signals"][0] == "KL30 (C1-1, 12V, 40A 피크)" and not sup["attrs"].get("assumed") and sup["attrs"]["external"]
+        assert doc_ifs["모터 상 출력"]["attrs"]["to"] == con["id"] and doc_ifs["CAN2 (PT)"]["attrs"]["signal_class"] == "can"
+        assert not any("NC" in x for i in doc_ifs.values() for x in i["attrs"]["signals"])
+        sc = dynamic.scenarios(repo, cfg, "SYS3")["scenarios"]
+        assert len(sc) == 1 and sc[0]["kind"] == "state" and "표 29" in sc[0]["title"] and sc[0]["id"] in Tb["scenarios"]
+        assert "INIT -> STANDBY: 자기 진단·위치 기준점 확인 완료 [400 ms]" in sc[0]["script"]
+        assert "ACTIVE -> SAFE: 치명 고장 [FTTI 이내]" in sc[0]["script"] and "LIMITED -> SAFE: 치명 고장 [FTTI 이내]" in sc[0]["script"]
+        mcu = blocks["제어기 MCU"]
+        assert mcu["attrs"]["constraints"][0]["part"] == "MCU" and "Lockstep" in mcu["attrs"]["constraints"][0]["text"] and "부품 제약" in mcu["text"]
+        so = blocks["하드웨어 안전 차단 경로 (Shut-off Path)"]["attrs"]["mechanisms"]
+        assert {m["name"] for m in so} == {"하드웨어 과전류 비교기", "WdgM + PMIC WDG"} and so[0]["time"] == "10 µs"
+        assert any(m["name"] == "리턴 스프링" for m in blocks["액추에이터 및 센서"]["attrs"]["mechanisms"])
+        assert Tb["constraints"] == 6 and Tb["mechanisms"] == 10
+        assert any(x["id"] == Tb["tables"]["voltage"][0] for x in blocks["전원 회로 (PMIC)"]["attrs"]["doc_refs"])
         assert all(b["attrs"].get("canvas_layout") for b in blocks.values())
         assert len({(b["attrs"]["canvas_layout"]["x"], b["attrs"]["canvas_layout"]["y"]) for b in blocks.values()}) == len(blocks)
         pwm = next(i for i in ifs if i["attrs"]["signal_class"] == "pwm")
@@ -1094,7 +1119,10 @@ def test_sys3_block_diagram():
         arch.set_layout(repo, {moved: {"x": 777, "y": 55}})
         again = sys3_diagram(repo, cfg)                         # nothing is redrawn or moved back
         assert again == {"placed": 0, "interfaces": []} and repo.get(moved)["attrs"]["canvas_layout"] == {"x": 777, "y": 55}
-        assert derive(repo, cfg, "SYS2", "SYS3")["diagram"]["interfaces"] == []
+        again2 = derive(repo, cfg, "SYS2", "SYS3")
+        assert again2["diagram"]["interfaces"] == [] and again2["tables"]["interfaces"] == [] and again2["tables"]["elements"] == []
+        assert again2["tables"]["scenarios"] == [] and again2["tables"]["constraints"] == 0 and again2["tables"]["mechanisms"] == 0
+        assert len(dynamic.scenarios(repo, cfg, "SYS3")["scenarios"]) == 1
         # exports: a standalone SVG drawing and XMI 2.1 for Sparx Enterprise Architect
         import xml.etree.ElementTree as ET
         svg = arch.export_svg(repo, cfg, "SYS3")

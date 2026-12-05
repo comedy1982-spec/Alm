@@ -418,6 +418,8 @@ def derive(repo: Repo, cfg: dict, src_stage: str, dst_stage: str, ids: list[str]
 
     out = {"from": src_stage, "to": dst_stage, "sources": len(srcs), "created": created, "links": len(linked), "skipped": skipped}
     if (src_stage, dst_stage) == ("SYS2", "SYS3"):
+        from . import sys3_tables
+        out["tables"] = sys3_tables.apply(repo, cfg, user)      # connector, states, parts, mechanisms stated in document tables
         out["diagram"] = sys3_diagram(repo, cfg, user)
     repo.commit()
     return out
