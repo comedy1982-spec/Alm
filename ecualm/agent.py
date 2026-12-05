@@ -54,7 +54,13 @@ def t_status(repo, cfg, a, u):
 def t_search(repo, cfg, a, u):
     from .assistant import search
     types = {a["type"]} if a.get("type") else None
-    return {"items": [_brief(i) for i in search(repo, str(a.get("query", "")), int(a.get("limit") or 10), types)]}
+    from .assistant import knowledge
+    out = {"items": [_brief(i) for i in search(repo, str(a.get("query", "")), int(a.get("limit") or 10), types)]}
+    if not types:                 # descriptive paragraphs of the documents (purpose, scope, overview, definitions) on the same topic
+        K = knowledge(repo, str(a.get("query", "")), 5)
+        out["info"] = [{"id": x["id"], "section": x["section"], "text": x["text"][:400]} for x in K["info"]]
+        out["chapters"] = [{"chapter": n, "requirements": c} for n, c in K["chapters"][:8]]
+    return out
 
 
 def t_get_item(repo, cfg, a, u):
@@ -243,7 +249,7 @@ def t_open(repo, cfg, a, u):
 #   kind: read = no change · add = additive, runs at once · decide = asks the user first
 TOOLS = {
     "status": (t_status, "viewer", "read", "프로젝트 현황: 단계별 건수·승인·Suspect·다음 단계, 가져온 문서와 개정. args: {}"),
-    "search": (t_search, "viewer", "read", "키워드로 항목 검색. args: {query, type?, limit?}"),
+    "search": (t_search, "viewer", "read", "키워드로 요구사항 검색 + 같은 주제의 문서 설명 문단(info)·장별 분포(chapters). args: {query, type?, limit?}"),
     "get_item": (t_get_item, "viewer", "read", "항목 하나의 본문·속성·상위/하위 링크. args: {id}"),
     "list_items": (t_list_items, "viewer", "read", "단계의 항목 목록. args: {stage, filter?: suspect|unlinked_up|not_derived|no_test|missing_required|draft|review|approved|lint, limit?}"),
     "audit": (t_audit, "viewer", "read", "감사 결과 요약과 상위 지적. args: {rule?, limit?}"),
@@ -270,7 +276,8 @@ SYSTEM = """당신은 자동차 ECU 개발 도구 ECU-ALM 안에서 일하는 AI
 
 규칙:
 - 한 번에 도구 하나. 결과를 본 뒤 다음 단계를 정합니다. 모르는 것은 추측하지 말고 먼저 조회하세요 (status, list_items, get_item).
-- 도구 결과에 있는 사실만 말합니다. 아이템은 반드시 ID 로 부릅니다.
+- 이 프로젝트에 대한 사실은 도구 결과에 있는 것만 말합니다. 아이템은 반드시 ID 로 부릅니다. search 는 요구사항(items)과 함께 문서의 일반 정보 문단(info)과 장별 분포(chapters)를 돌려주니, 설명을 요청받으면 이들을 함께 읽고 종합하세요.
+- 일반 지식(기술 원리, 통상적 구성, 표준·관행)을 덧붙일 때는 "**일반 지식 (프로젝트 문서 외)**" 문단으로 구분하고, 프로젝트의 사실처럼 쓰지 않습니다.
 - 요청이 모호해 잘못 실행하면 되돌리기 어려울 때만 final 로 되물으세요. 그 밖에는 합리적으로 해석해 진행합니다.
 - 문장 수정·상태 변경은 사용자가 승인해야 실행됩니다. 승인이 거절되면 그 단계는 건너뛰고 나머지를 계속하거나 마무리하세요.
 - 승인(approved)은 승인 기준을 통과한 항목만 됩니다. 실패한 항목은 이유와 함께 보고하고, 우회하려 하지 마세요.

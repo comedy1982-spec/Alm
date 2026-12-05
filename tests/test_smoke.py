@@ -1072,6 +1072,41 @@ def test_units_gate_validation_state():
             pass
 
 
+def test_assistant_uses_document_knowledge():
+    """A "what is X" question is answered from the descriptive paragraphs too, and general knowledge is kept apart."""
+    from ecualm import assistant as AS
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td); write_default_config(root); cfg = load_config(root); repo = Repo(root)
+        import_document(repo, cfg, SAMPLES / "CRS_eLSD_ECU_rev1.0.docx", doc="CRS", rev="1.0", mode="crs")
+        q = "eLSD 어플리케이션은 뭐야"
+        assert AS.terms(q) == ["eLSD", "어플리케이션"] and AS.terms("암전류 요구사항 알려줘") == ["암전류"]
+        K = AS.knowledge(repo, q)
+        assert K["info"] and K["info"][0]["type"] == "INFO" and "볼램프" in K["info"][0]["text"] and "목적" in K["info"][0]["section"]
+        assert K["chapters"] and K["requirements"] <= K["total"]
+        assert "암전류" in AS.search(repo, "암전류 요구사항 알려줘", 3)[0]["text"]
+        ctx = AS.build_context(repo, cfg, q, {})
+        assert "문서의 일반 정보" in ctx and "볼램프" in ctx and "장별 분포" in ctx and "관련 있어 보이는 요구사항" in ctx
+        out = AS.local(repo, cfg, q, {})
+        assert "문서에서 찾은 설명" in out["reply"] and "볼램프" in out["reply"] and "장별" in out["reply"]
+        assert "관련 아이템" in AS.local(repo, cfg, "암전류 요구사항 알려줘", {})["reply"]
+        assert "일반 지식 (프로젝트 문서 외)" in AS.SYSTEM and "문서가 우선" in AS.SYSTEM
+        seen = {}
+        real = AS.chat_call
+        AS.chat_call = lambda cfg, system, convo, **kw: (seen.update(system=system, user=convo[-1]["content"]) or json.dumps(
+            {"reply": "프로젝트 문서 기준 설명\n\n**일반 지식 (프로젝트 문서 외)** …", "actions": []}))
+        try:
+            cfg2 = dict(cfg, llm={"provider": "openai_compatible", "base_url": "http://127.0.0.1:9/v1", "model": "m"})
+            r = AS.chat(repo, cfg2, [{"role": "user", "content": q}], {})
+        finally:
+            AS.chat_call = real
+        assert r["mode"] == "llm" and "볼램프" in seen["user"] and "일반 지식" in seen["system"] and "일반 지식" in r["reply"]
+        from ecualm import agent as AG
+        res = AG.t_search(repo, cfg, {"query": "eLSD 가 뭐야"}, {"username": "kim", "role": "viewer"})
+        assert res["items"] and res["info"] and "볼램프" in res["info"][0]["text"] and res["chapters"]
+        assert "일반 지식" in AG.system_prompt(cfg)
+        repo.con.close()
+
+
 def test_compliance_from_history():
     """Compliance answers proposed from an earlier project, with evidence and a separate cost review."""
     from ecualm import compliance as C, comply_ai as CA
@@ -1703,6 +1738,7 @@ if __name__ == "__main__":
     test_traceability_matrix()
     test_pam40_improvements()
     test_units_gate_validation_state()
+    test_assistant_uses_document_knowledge()
     test_compliance_from_history()
     test_reuse_bulk_release()
     test_evidence_safety_notify_layout()
