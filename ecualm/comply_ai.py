@@ -3,6 +3,10 @@
 Most customer requirements were answered before. For every customer requirement of this project the earlier
 projects in the workspace are searched for the same requirement (customer ID, identical text, or very similar text):
 
+Any number of earlier projects can be used. Each is read through a history index (one compact file per project,
+rebuilt only when that project changed). When several projects know a requirement, the most recently updated one is
+the primary reference, the others are listed; if they answered differently the row is marked as a conflict.
+
   same      the earlier answer (status, comment, deviation) is proposed again; the evidence names the project, the
             requirement, who answered when, and what was derived and verified from it (SYS.2 / SWE.1 / HWE.1 / TC results)
   changed   the earlier answer no longer covers the text: "Under Review" is proposed with what changed (values)
@@ -117,109 +121,195 @@ def _cost_same(prev: str, d: dict) -> tuple[str, str]:
     return "none", f"기존 산출물 그대로 재사용 가능 ({_down_text(d)})"
 
 
+INDEX_VERSION = 2
+
+
+def snapshot(repo, cfg: dict, pid: str, name: str) -> dict:
+    """Everything the matching needs from one earlier project, in compact form: its customer requirements with the
+    answer given and a summary of what was derived and tested from each. This is what the history index stores."""
+    items, down = reuse._graph(repo, reuse._allowed(cfg, "req_tc"))
+    rows = []
+    for i in items.values():
+        if i["type"] != "CRS":
+            continue
+        at = i["attrs"]
+        meta = (at.get("compliance_meta") or {}).get("status") or {}
+        who = " · ".join(x for x in (meta.get("by") or at.get("compliance_by", ""), (meta.get("at") or at.get("compliance_at", ""))[:10]) if x)
+        d = _down_summary(items, down, i["id"])
+        rows.append({"id": i["id"], "native_id": at.get("native_id", ""), "fp": i["fingerprint"], "text": i["text"],
+                     "asil": at.get("asil", ""), "status": compliance.normalize(at.get("compliance", "")), "comment": at.get("comment", ""),
+                     "deviation": at.get("deviation", ""), "by": who, "cost": at.get("cost_impact", ""), "down": d})
+    return {"v": INDEX_VERSION, "id": pid, "name": name, "rows": rows}
+
+
+def load_history(cache_dir, pid: str, name: str, root, cfg: dict) -> dict:
+    """Snapshot of an earlier project through the history index: one small JSON file per project in the workspace,
+    rebuilt only when that project's database has changed. Reading 50 unchanged projects opens no database."""
+    from pathlib import Path
+    from .db import Repo
+    db = Path(root) / ".alm" / "alm.db"
+    st = db.stat() if db.exists() else None
+    key = [st.st_mtime_ns, st.st_size] if st else [0, 0]
+    f = Path(cache_dir) / f"{pid}.json"
+    try:
+        snap = json.loads(f.read_text(encoding="utf-8"))
+        if snap.get("v") == INDEX_VERSION and snap.get("key") == key:
+            snap.update(name=name, cached=True)
+            return snap
+    except (OSError, ValueError):
+        pass
+    r = Repo(Path(root))
+    try:
+        snap = snapshot(r, cfg, pid, name)
+    finally:
+        r.con.close()
+    st = db.stat() if db.exists() else None          # opening may touch the file: key on what is there now
+    snap["key"] = [st.st_mtime_ns, st.st_size] if st else [0, 0]
+    snap["updated"] = st.st_mtime if st else 0
+    try:
+        Path(cache_dir).mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(f)
+    except OSError:
+        pass
+    snap["cached"] = False
+    return snap
+
+
+def _ref(h: dict, a: dict) -> str:
+    return f"{h['name']} {a['id']}" + (f" ({a['native_id']})" if a.get("native_id") else "")
+
+
 def plan_local(repo, cfg: dict, sources: list[dict], answered: bool = True) -> dict:
-    """sources: [{"id", "name", "repo"}] — earlier projects, most relevant first. Database access only, no AI."""
+    """sources: snapshots of earlier projects (or {"id", "name", "repo"}). Any number; when several know the same
+    requirement the most recently updated project is the primary reference and the others are listed with it.
+    Database access to this project only, no AI."""
     labels = {s["label"]: s for s in compliance.statuses(cfg)}
-    allowed = reuse._allowed(cfg, "req_tc")
     hist = []
     for s in sources:
-        items, down = reuse._graph(s["repo"], allowed)
-        theirs = [i for i in items.values() if i["type"] == "CRS"]
+        snap = snapshot(s["repo"], cfg, s["id"], s["name"]) if "repo" in s else s
+        theirs = snap["rows"]
         by_native, by_fp = {}, {}
-        for i in theirs:
-            if i["attrs"].get("native_id"):
-                by_native.setdefault(i["attrs"]["native_id"], i)
-            by_fp.setdefault(i["fingerprint"], i)
-        hist.append({"id": s["id"], "name": s["name"], "items": items, "down": down, "theirs": theirs, "by_native": by_native,
-                     "by_fp": by_fp, "norm": {i["id"]: _norm(i["text"]) for i in theirs}, "grams": {i["id"]: _grams(i["text"]) for i in theirs},
-                     "answered": sum(1 for i in theirs if compliance.normalize(i["attrs"].get("compliance", "")))})
-    names = ", ".join(h["name"] for h in hist) or "없음"
+        for a in theirs:
+            a["down_text"] = _down_text(a["down"])
+            if a["native_id"]:
+                by_native.setdefault(a["native_id"], a)
+            by_fp.setdefault(a["fp"], a)
+        hist.append({"id": snap["id"], "name": snap["name"], "theirs": theirs, "by_native": by_native, "by_fp": by_fp,
+                     "updated": snap.get("updated", 0), "answered": sum(1 for a in theirs if a["status"])})
+    hist.sort(key=lambda h: -h["updated"])                  # newest project first: it wins a tie
+    # fuzzy matching runs over distinct texts only: carry-over projects repeat most sentences
+    uniq: dict = {}
+    for hi, h in enumerate(hist):
+        for a in h["theirs"]:
+            u = uniq.get(a["fp"])
+            if not u:
+                u = uniq[a["fp"]] = {"norm": _norm(a["text"]), "grams": _grams(a["text"]), "text": a["text"], "at": []}
+            u["at"].append((hi, a))
+    inv: dict = {}
+    for fp, u in uniq.items():
+        for g in u["grams"]:
+            inv.setdefault(g, []).append(fp)
+    names = ", ".join(h["name"] for h in hist[:6]) + (f" 외 {len(hist) - 6}개" if len(hist) > 6 else "") or "없음"
+
+    def similar(text: str, top: int = 6) -> list:
+        """[(jaccard, fp)] of the closest distinct history texts, through the bigram index."""
+        g = _grams(text)
+        hits = Counter()
+        for x in g:
+            lst = inv.get(x)
+            if lst and len(lst) <= 400:                       # skip bigrams nearly every text has
+                hits.update(lst)
+        out = [(n / max(1, len(g) + len(uniq[fp]["grams"]) - n), fp) for fp, n in hits.most_common(40)]
+        return sorted(out, reverse=True)[:top]
+
     M = compliance.matrix(repo, cfg)
     rows = []
     for r in M["rows"]:
         nb = _norm(r["text"])
-        best = None            # (rank, similarity, hist, item, how)
-        for h in hist:
+        fp = repo.get(r["id"])["fingerprint"]
+        found = {}              # project index -> (same, sim, how, row)
+        for hi, h in enumerate(hist):
             a = h["by_native"].get(r["native_id"]) if r["native_id"] else None
             how = "id" if a else ""
-            if not a:
-                fp = repo.get(r["id"])["fingerprint"]
-                if fp in h["by_fp"]:
-                    a, how = h["by_fp"][fp], "text"
-            sim = 1.0
+            if not a and fp in h["by_fp"]:
+                a, how = h["by_fp"][fp], "text"
             if a:
-                same = h["norm"][a["id"]] == nb
-                if not same:
-                    sim = difflib.SequenceMatcher(None, h["norm"][a["id"]], nb, autojunk=False).ratio()
-            elif len(nb) >= 12:
-                g = _grams(r["text"])
-                cand = sorted(((len(g & hg) / max(1, len(g | hg)), tid) for tid, hg in h["grams"].items()), reverse=True)[:3]
-                for _, tid in cand:
-                    s2 = difflib.SequenceMatcher(None, h["norm"][tid], nb, autojunk=False).ratio()
-                    if s2 >= 0.8 and s2 > (sim if a else 0):
-                        a, how, sim = h["items"][tid], "similar", s2
-                same = bool(a) and h["norm"][a["id"]] == nb
-            else:
-                same = False
-            if a:
-                has_answer = bool(compliance.normalize(a["attrs"].get("compliance", "")))
-                rank = (2 if same else 1, 1 if has_answer else 0, sim)
-                if not best or rank > best[0]:
-                    best = (rank, sim, h, a, how, same)
+                same = _norm(a["text"]) == nb
+                found[hi] = (same, 1.0 if same else difflib.SequenceMatcher(None, _norm(a["text"]), nb, autojunk=False).ratio(), how, a)
+        near = similar(r["text"]) if len(nb) >= 12 else []
+        for j, ufp in near[:3]:
+            u = uniq[ufp]
+            s2 = 1.0 if u["norm"] == nb else difflib.SequenceMatcher(None, u["norm"], nb, autojunk=False).ratio()
+            if s2 < 0.8:
+                continue
+            for hi, a in u["at"]:
+                if hi not in found or (not found[hi][0] and s2 > found[hi][1]):
+                    found[hi] = (s2 == 1.0, s2, "similar", a)
         row = {"id": r["id"], "native_id": r["native_id"], "section": r["section"], "text": r["text"], "asil": r["asil"],
                "current": {k: r[k] for k in ("status", "comment", "deviation", "basis", "cost", "cost_note")},
-               "locked": bool(r["status"]), "mode": "rule", "source": None, "related": [],
+               "locked": bool(r["status"]), "mode": "rule", "source": None, "others": [], "related": [], "conflict": False,
                "status": "", "comment": "", "deviation": "", "basis": "", "cost": "", "cost_note": "", "on": True}
-        if best:
-            _, sim, h, a, how, same = best
-            at = a["attrs"]
-            prev = compliance.normalize(at.get("compliance", ""))
-            d = _down_summary(h["items"], h["down"], a["id"])
-            meta = (at.get("compliance_meta") or {}).get("status") or {}
-            who = " · ".join(x for x in (meta.get("by") or at.get("compliance_by", ""), (meta.get("at") or at.get("compliance_at", ""))[:10]) if x)
-            ref = f"{h['name']} {a['id']}" + (f" ({at['native_id']})" if at.get("native_id") else "")
-            row["source"] = {"project": h["id"], "project_name": h["name"], "id": a["id"], "native_id": at.get("native_id", ""),
-                             "text": a["text"], "match": how, "similarity": round(sim, 2), "status": prev, "comment": at.get("comment", ""),
-                             "deviation": at.get("deviation", ""), "by": who, "down": d, "down_text": _down_text(d)}
+        if found:
+            order = sorted(found, key=lambda hi: (-int(found[hi][0]), -int(bool(found[hi][3]["status"])), hi, -found[hi][1]))
+            pi = order[0]
+            same, sim, how, a = found[pi]
+            h = hist[pi]
+            prev, d, who, ref = a["status"], a["down"], a["by"], _ref(hist[pi], a)
+            src = lambda hi: {"project": hist[hi]["id"], "project_name": hist[hi]["name"], "id": found[hi][3]["id"],
+                              "native_id": found[hi][3]["native_id"], "text": found[hi][3]["text"], "match": found[hi][2],
+                              "similarity": round(found[hi][1], 2), "same": found[hi][0], "status": found[hi][3]["status"],
+                              "comment": found[hi][3]["comment"], "deviation": found[hi][3]["deviation"], "by": found[hi][3]["by"],
+                              "down": found[hi][3]["down"], "down_text": found[hi][3]["down_text"]}
+            row["source"] = src(pi)
+            row["others"] = [src(hi) for hi in order[1:]]
             if same:
                 row["match"] = "same"
+                peers = [found[hi][3] for hi in order if found[hi][0] and found[hi][3]["status"]]
+                answers = list(dict.fromkeys(x["status"] for x in peers))
                 if prev and prev in labels and labels[prev].get("final", True):
-                    row.update(status=prev, comment=at.get("comment", ""), deviation=at.get("deviation", ""))
+                    row.update(status=prev, comment=a["comment"], deviation=a["deviation"])
                     row["basis"] = (f"{ref} 와 동일한 요구사항 — 당시 '{prev}' 로 회신" + (f" ({who})" if who else "")
-                                    + f". 개발 이력: {_down_text(d)}" + (f", 승인 {d['approved']}건" if d["approved"] else "") + ".")
+                                    + f". 개발 이력: {a['down_text']}" + (f", 승인 {d['approved']}건" if d["approved"] else "") + ".")
                 elif prev:
-                    row.update(status=prev if prev in labels else "Under Review", comment=at.get("comment", ""))
-                    row["basis"] = f"{ref} 와 동일한 요구사항 — 이전 프로젝트에서도 '{prev}' 로 확정되지 않았음. 개발 이력: {_down_text(d)}."
+                    row.update(status=prev if prev in labels else "Under Review", comment=a["comment"])
+                    row["basis"] = f"{ref} 와 동일한 요구사항 — 이전 프로젝트에서도 '{prev}' 로 확정되지 않았음. 개발 이력: {a['down_text']}."
                 else:
-                    row["basis"] = f"{ref} 와 동일한 요구사항이지만 이전 프로젝트에 회신 기록이 없음. 개발 이력: {_down_text(d)}."
+                    row["basis"] = f"{ref} 와 동일한 요구사항이지만 이전 프로젝트에 회신 기록이 없음. 개발 이력: {a['down_text']}."
                     if d["total"]:
                         row["status"] = "Accept" if "Accept" in labels else ""
                         row["basis"] += " 회신은 없었으나 하위 산출물까지 개발되어 수용으로 제안."
                 row["cost"], row["cost_note"] = _cost_same(prev or row["status"], d)
+                if len(answers) > 1:              # the earlier projects did not answer alike: a person decides
+                    row["conflict"] = True
+                    row["status"] = "Under Review" if "Under Review" in labels else ""
+                    row["comment"] = row["deviation"] = ""
+                    row["basis"] = ("기존 프로젝트 간 회신이 다름 — " + "; ".join(
+                        f"{_ref(hist[hi], found[hi][3])}: '{found[hi][3]['status']}'" + (f" ({found[hi][3]['deviation'][:80]})" if found[hi][3]["deviation"] else "")
+                        for hi in order if found[hi][0] and found[hi][3]["status"]) + f". 가장 최근 프로젝트는 {h['name']}. 개발 이력: {a['down_text']}.")
+                elif len(peers) > 1:
+                    row["basis"] += f" 같은 회신을 한 프로젝트 {len(peers)}개: " + ", ".join(
+                        hist[hi]["name"] for hi in order if found[hi][0] and found[hi][3]["status"]) + "."
             else:
                 row["match"] = "changed"
                 vals = _value_changes(a["text"], r["text"])
                 row["changes"] = vals
                 row["status"] = "Under Review" if "Under Review" in labels else ""
-                row["comment"] = ""
                 row["basis"] = (f"{ref} 에서 변경된 요구사항 (유사도 {round(sim * 100)}%" + (f", 변경 값: {', '.join(vals)}" if vals else "")
-                                + f"). 이전 회신: '{prev or '없음'}'" + (f" — {at['comment'][:160]}" if at.get("comment") else "")
-                                + (f" / 편차: {at['deviation'][:160]}" if at.get("deviation") else "") + f". 개발 이력: {_down_text(d)}. 변경분 재검토 필요.")
+                                + f"). 이전 회신: '{prev or '없음'}'" + (f" — {a['comment'][:160]}" if a["comment"] else "")
+                                + (f" / 편차: {a['deviation'][:160]}" if a["deviation"] else "") + f". 개발 이력: {a['down_text']}. 변경분 재검토 필요."
+                                + (f" 다른 프로젝트 {len(row['others'])}개에도 변경 전 요구사항 있음." if row["others"] else ""))
                 row["cost"], row["cost_note"] = _cost_changed(r["text"], r["asil"], d, vals)
         else:
             row["match"] = "new"
-            g = _grams(r["text"])
-            rel = []
-            for h in hist:
-                for tid, hg in h["grams"].items():
-                    j = len(g & hg) / max(1, len(g | hg))
-                    if j >= 0.3:
-                        rel.append((j, h, tid))
-            for j, h, tid in sorted(rel, key=lambda x: -x[0])[:3]:
-                a = h["items"][tid]
-                row["related"].append({"project_name": h["name"], "id": tid, "text": a["text"][:300], "similarity": round(j, 2),
-                                       "status": compliance.normalize(a["attrs"].get("compliance", "")), "comment": a["attrs"].get("comment", "")[:200],
-                                       "down_text": _down_text(_down_summary(h["items"], h["down"], tid))})
+            for j, ufp in near:
+                if j < 0.3 or len(row["related"]) >= 3:
+                    break
+                hi, a = uniq[ufp]["at"][0]
+                row["related"].append({"project_name": hist[hi]["name"], "id": a["id"], "text": a["text"][:300], "similarity": round(j, 2),
+                                       "status": a["status"], "comment": a["comment"][:200], "down_text": a["down_text"],
+                                       "projects": len(uniq[ufp]["at"])})
             row["basis"] = (f"기존 프로젝트({names})에 일치하는 요구사항 없음 — 신규 요구사항." if hist else "비교할 기존 프로젝트가 없음 — 신규 요구사항으로 검토.")
             if row["related"]:
                 row["basis"] += " 관련 이력: " + "; ".join(
@@ -233,8 +323,11 @@ def plan_local(repo, cfg: dict, sources: list[dict], answered: bool = True) -> d
             if r["cost"]:
                 row["cost"], row["cost_note"] = r["cost"], r["cost_note"]
         rows.append(row)
+    used = Counter(r["source"]["project"] for r in rows if r["source"])
     plan = {"mode": "rule", "rows": rows, "statuses": [s["label"] for s in compliance.statuses(cfg)], "cost_levels": COST,
-            "sources": [{"id": h["id"], "name": h["name"], "requirements": len(h["theirs"]), "answered": h["answered"]} for h in hist],
+            "sources": [{"id": h["id"], "name": h["name"], "requirements": len(h["theirs"]), "answered": h["answered"],
+                         "primary": used.get(h["id"], 0)} for h in hist],
+            "history": {"projects": len(hist), "requirements": sum(len(h["theirs"]) for h in hist), "distinct": len(uniq)},
             "ai_status": "", "model": ""}
     plan["summary"] = _summary(rows)
     return plan
@@ -244,7 +337,7 @@ def _summary(rows: list[dict]) -> dict:
     c = Counter(r["match"] for r in rows)
     todo = [r for r in rows if not r["locked"]]
     return {"total": len(rows), "same": c.get("same", 0), "changed": c.get("changed", 0), "new": c.get("new", 0),
-            "locked": sum(1 for r in rows if r["locked"]), "proposed": sum(1 for r in todo if r["status"]),
+            "locked": sum(1 for r in rows if r["locked"]), "conflict": sum(1 for r in rows if r.get("conflict")), "proposed": sum(1 for r in todo if r["status"]),
             "ai": sum(1 for r in rows if r["mode"] == "ai"),
             "cost": dict(Counter(r["cost"] or "" for r in rows))}
 
@@ -273,7 +366,7 @@ def enrich(cfg: dict, plan: dict, progress=None, batch: int = 8, workers: int = 
         plan["ai_status"] = "AI 가 연결되어 있지 않아 이력 대조와 규칙으로만 제안을 만들었습니다 (변경·신규 요구사항의 수용 판단은 하지 않음)."
         return plan
     call = call or chat_call
-    todo = [r for r in plan["rows"] if not r["locked"] and r["match"] in ("changed", "new")]
+    todo = [r for r in plan["rows"] if not r["locked"] and (r["match"] in ("changed", "new") or r.get("conflict"))]
     chunks = [todo[i:i + batch] for i in range(0, len(todo), batch)]
     done, failed, lock = [0], [], threading.Lock()
     labels = set(plan["statuses"])
@@ -287,6 +380,9 @@ def enrich(cfg: dict, plan: dict, progress=None, batch: int = 8, workers: int = 
                 p["history"] = {"project": s["project_name"], "id": s["id"], "previous_text": s["text"][:1200], "similarity": s["similarity"],
                                 "changed_values": r.get("changes") or [], "previous_status": s["status"], "previous_comment": s["comment"][:400],
                                 "previous_deviation": s["deviation"][:400], "developed": s["down_text"]}
+            if r.get("others"):
+                p["other_projects"] = [{"project": o["project_name"], "id": o["id"], "same_text": o["same"], "status": o["status"],
+                                        "deviation": o["deviation"][:200], "developed": o["down_text"]} for o in r["others"][:5]]
             if r["related"]:
                 p["related"] = [{"project": x["project_name"], "id": x["id"], "text": x["text"], "status": x["status"],
                                  "comment": x["comment"], "developed": x["down_text"]} for x in r["related"]]

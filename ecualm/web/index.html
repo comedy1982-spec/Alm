@@ -2207,9 +2207,15 @@ async function openComply(auto){
   $('#caSrc').innerHTML='<span class="muted" style="font-size:12.5px">프로젝트 목록을 읽는 중…</span>'; if(!d.open) d.showModal();
   try{ const r=await api('/api/projects'); CA.projects=r.projects.filter(p=>p.id!==r.current&&p.requirements>0); }catch(e){ CA.projects=[]; }
   if(!CA.picked.size) CA.projects.forEach(p=>CA.picked.add(p.id));
-  $('#caSrc').innerHTML=CA.projects.length?`<div style="font-size:12.5px;color:var(--muted);margin-bottom:4px">이력으로 쓸 기존 프로젝트</div><div class="row" style="gap:14px;flex-wrap:wrap">${CA.projects.map(p=>`<label class="row" style="gap:6px;color:var(--ink)"><input type="checkbox" class="caP" value="${esc(p.id)}" ${CA.picked.has(p.id)?'checked':''} style="width:auto"> ${esc(p.name)} <span class="muted" style="font-size:12px">요구사항 ${p.requirements}</span></label>`).join('')}</div>`
-    :'<div class="dev" style="font-size:12.5px;border-left:3px solid var(--warn);padding:4px 8px;background:var(--warn-soft);border-radius:0 6px 6px 0">이 워크스페이스에 비교할 기존 프로젝트가 없습니다. 이력 없이 모든 요구사항을 신규로 보고 근거와 비용 검토 초안만 만듭니다. 기존 프로젝트를 같은 워크스페이스에 두면(상단 프로젝트 메뉴) 이력 대조가 됩니다.</div>';
-  $('#caSrc').querySelectorAll('.caP').forEach(c=>c.onchange=()=>{c.checked?CA.picked.add(c.value):CA.picked.delete(c.value);});
+  CA.projects.sort((x,y)=>(y.updated||0)-(x.updated||0));
+  const draw=()=>{ const q=(CA.pq||'').toLowerCase(), L=CA.projects.filter(p=>!q||p.name.toLowerCase().includes(q)||p.id.toLowerCase().includes(q));
+    $('#caSrc').innerHTML=CA.projects.length?`<div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:4px"><span style="font-size:12.5px;color:var(--muted)">이력으로 쓸 기존 프로젝트 — ${CA.picked.size}/${CA.projects.length}개 선택 (여러 개 가능, 최근에 수정한 프로젝트를 우선 참조)</span><button type="button" class="btn sm" id="caPAll">모두 선택</button><button type="button" class="btn sm" id="caPNone">모두 해제</button>${CA.projects.length>8?`<input id="caPQ" placeholder="프로젝트 검색" value="${esc(CA.pq||'')}" style="width:180px">`:''}</div>
+      <div class="row" style="gap:6px 16px;flex-wrap:wrap;max-height:112px;overflow:auto">${L.map(p=>`<label class="row" style="gap:6px;color:var(--ink)"><input type="checkbox" class="caP" value="${esc(p.id)}" ${CA.picked.has(p.id)?'checked':''} style="width:auto"> ${esc(p.name)} <span class="muted" style="font-size:12px">요구사항 ${p.requirements}${p.updated?' · '+new Date(p.updated*1000).toISOString().slice(0,10):''}</span></label>`).join('')||'<span class="muted" style="font-size:12.5px">검색 결과 없음</span>'}</div>`
+      :'<div style="font-size:12.5px;border-left:3px solid var(--warn);padding:4px 8px;background:var(--warn-soft);border-radius:0 6px 6px 0">이 워크스페이스에 비교할 기존 프로젝트가 없습니다. 이력 없이 모든 요구사항을 신규로 보고 근거와 비용 검토 초안만 만듭니다. 기존 프로젝트를 같은 워크스페이스에 두면(상단 프로젝트 메뉴) 이력 대조가 됩니다.</div>';
+    $('#caSrc').querySelectorAll('.caP').forEach(c=>c.onchange=()=>{c.checked?CA.picked.add(c.value):CA.picked.delete(c.value);draw();});
+    if($('#caPAll')){ $('#caPAll').onclick=()=>{L.forEach(p=>CA.picked.add(p.id));draw();}; $('#caPNone').onclick=()=>{L.forEach(p=>CA.picked.delete(p.id));draw();}; }
+    if($('#caPQ')) $('#caPQ').oninput=e=>{CA.pq=e.target.value;draw();const i=$('#caPQ');i.focus();i.setSelectionRange(i.value.length,i.value.length);}; };
+  draw();
   if(auto) caRun();
 }
 async function caRun(){
@@ -2220,25 +2226,26 @@ async function caRun(){
       if(j.done){ CA.plan=j.plan; break; }
       $('#caProg').textContent=j.progress[1]?`${j.progress[2]} ${j.progress[0]}/${j.progress[1]}`:'이력 대조 중…'; await new Promise(r=>setTimeout(r,900)); }
     $('#caProg').textContent=''; $('#caRun').textContent='다시 분석';
-    CA.tab=['same','changed','new','locked'].find(t=>caRows(t).length)||'same'; caDraw();
+    CA.tab=['conflict','same','changed','new','locked'].find(t=>caRows(t).length)||'same'; caDraw();
   }catch(e){ $('#caProg').textContent=''; toast(e.message); }
   $('#caRun').disabled=false;
 }
-function caRows(t){ const R=CA.plan.rows; return t==='locked'?R.filter(r=>r.locked):R.filter(r=>!r.locked&&r.match===t); }
+function caRows(t){ const R=CA.plan.rows; return t==='locked'?R.filter(r=>r.locked):t==='conflict'?R.filter(r=>!r.locked&&r.conflict):R.filter(r=>!r.locked&&r.match===t&&!r.conflict); }
 function caCount(){ const n=CA.plan.rows.filter(r=>r.on).length; $('#caGo').disabled=!n; $('#caGo').textContent=n?`선택한 ${n}건 반영`:'반영'; }
 function caDraw(){
-  const P=CA.plan, S_=P.summary, B=$('#caBody'), tabs=[['same','이력과 동일'],['changed','이력에서 변경'],['new','신규'],['locked','이미 회신']];
+  const P=CA.plan, S_=P.summary, B=$('#caBody'), tabs=[['same','이력과 동일'],['conflict','프로젝트 간 회신 불일치'],['changed','이력에서 변경'],['new','신규'],['locked','이미 회신']].filter(([k])=>k!=='conflict'||caRows('conflict').length);
   const how={id:'고객 ID 일치',text:'문장 일치',similar:'유사 문장'};
-  let h=`<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><span class="chip">${P.mode==='ai'?'AI '+esc(P.model||''):'이력 대조 · 규칙'}</span>${P.sources.map(x=>`<span class="chip">${esc(x.name)} — 요구사항 ${x.requirements} · 회신 ${x.answered}</span>`).join('')}<span class="chip">회신 제안 ${S_.proposed}건</span>${S_.ai?`<span class="chip">AI 판단 ${S_.ai}건</span>`:''}</div>
+  let h=`<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><span class="chip">${P.mode==='ai'?'AI '+esc(P.model||''):'이력 대조 · 규칙'}</span><span class="chip" title="${esc(P.sources.map(x=>`${x.name}: 요구사항 ${x.requirements} · 회신 ${x.answered} · 주 참조 ${x.primary}건`).join('\n'))}">이력 프로젝트 ${P.history.projects}개 · 요구사항 ${P.history.requirements}건 (서로 다른 문장 ${P.history.distinct}건)${P.history.cached!=null?` · 인덱스 재사용 ${P.history.cached}개`:''}</span>${P.sources.filter(x=>x.primary).slice(0,4).map(x=>`<span class="chip">${esc(x.name)} 주 참조 ${x.primary}건</span>`).join('')}<span class="chip">회신 제안 ${S_.proposed}건</span>${S_.ai?`<span class="chip">AI 판단 ${S_.ai}건</span>`:''}</div>
     ${P.ai_status?`<div class="muted" style="font-size:12.5px;margin-bottom:8px">${esc(P.ai_status)}</div>`:''}
     <div class="d2tabs" role="tablist">${tabs.map(([k,l])=>`<button type="button" role="tab" data-t="${k}" aria-selected="${CA.tab===k}">${l} ${caRows(k).length}</button>`).join('')}</div>`;
   const R=caRows(CA.tab);
-  const note={same:'이전 프로젝트와 문장이 같아 당시 회신을 그대로 제안합니다.',changed:'문장이 바뀌어 이전 회신을 그대로 쓸 수 없습니다. 바뀐 부분을 확인하세요.',new:'기존 프로젝트에 없는 요구사항입니다. 상태를 비워 두면 Open 으로 남고 근거·비용 검토만 저장됩니다.',locked:'이미 회신한 요구사항입니다. 상태·코멘트·편차는 바꾸지 않고, 비어 있는 근거·비용 검토만 채웁니다.'}[CA.tab];
+  const note={same:'이전 프로젝트와 문장이 같아 당시 회신을 그대로 제안합니다.',conflict:'문장은 같은데 기존 프로젝트마다 회신이 달랐습니다. 프로젝트별 회신을 보고 직접 정하세요.',changed:'문장이 바뀌어 이전 회신을 그대로 쓸 수 없습니다. 바뀐 부분을 확인하세요.',new:'기존 프로젝트에 없는 요구사항입니다. 상태를 비워 두면 Open 으로 남고 근거·비용 검토만 저장됩니다.',locked:'이미 회신한 요구사항입니다. 상태·코멘트·편차는 바꾸지 않고, 비어 있는 근거·비용 검토만 채웁니다.'}[CA.tab];
   h+=R.length?`<div class="row" style="gap:8px;margin-bottom:6px"><label class="row" style="gap:6px;font-size:12.5px;color:var(--ink)"><input type="checkbox" id="caAll" ${R.every(r=>r.on)?'checked':''} style="width:auto"> 이 탭 모두 선택</label><span class="muted" style="font-size:12.5px">${note}</span></div>`
     +R.map(r=>{ const s=r.source, lk=r.locked;
-      return `<div class="cac ${r.on?'':'off'}" data-i="${esc(r.id)}"><div class="row" style="gap:8px;flex-wrap:wrap"><input type="checkbox" class="caOn" aria-label="${esc(r.id)} 반영" ${r.on?'checked':''} style="width:auto;height:auto"><span class="id">${esc(r.id)}</span>${r.native_id?`<span class="chip">${esc(r.native_id)}</span>`:''}${r.asil?`<span class="chip">ASIL ${esc(r.asil)}</span>`:''}<span class="chip">${r.mode==='ai'?'AI':'규칙'}</span>${s?`<span class="chip">${esc(s.project_name)} ${esc(s.id)} · ${how[s.match]||''}${r.match==='changed'?` ${Math.round(s.similarity*100)}%`:''}</span><span class="chip">이전 회신: ${esc(s.status||'없음')}</span><span class="chip">${esc(s.down_text)}</span>`:''}</div>
+      return `<div class="cac ${r.on?'':'off'}" data-i="${esc(r.id)}"><div class="row" style="gap:8px;flex-wrap:wrap"><input type="checkbox" class="caOn" aria-label="${esc(r.id)} 반영" ${r.on?'checked':''} style="width:auto;height:auto"><span class="id">${esc(r.id)}</span>${r.native_id?`<span class="chip">${esc(r.native_id)}</span>`:''}${r.asil?`<span class="chip">ASIL ${esc(r.asil)}</span>`:''}<span class="chip">${r.mode==='ai'?'AI':'규칙'}</span>${s?`<span class="chip">${esc(s.project_name)} ${esc(s.id)} · ${how[s.match]||''}${r.match==='changed'?` ${Math.round(s.similarity*100)}%`:''}</span><span class="chip">이전 회신: ${esc(s.status||'없음')}</span><span class="chip">${esc(s.down_text)}</span>`:''}${r.conflict?'<span class="chip warn">회신 불일치</span>':''}</div>
         <div class="src">${r.match==='changed'&&s?wordDiff(s.text,r.text):esc(r.text)}</div>
         ${r.match==='changed'&&s&&(s.comment||s.deviation)?`<div class="prev">이전 코멘트: ${esc(s.comment||'—')}${s.deviation?`\n이전 편차: ${esc(s.deviation)}`:''}</div>`:''}
+        ${r.others&&r.others.length?`<div class="prev">다른 프로젝트 ${r.others.length}개\n${r.others.slice(0,6).map(o=>`· ${esc(o.project_name)} ${esc(o.id)} — ${o.same?'동일 문장':'변경 전 문장 '+Math.round(o.similarity*100)+'%'}, 회신: ${esc(o.status||'없음')}${o.deviation?' ('+esc(o.deviation.slice(0,80))+')':''}, ${esc(o.down_text)}`).join('\n')}${r.others.length>6?`\n· 외 ${r.others.length-6}개`:''}</div>`:''}
         ${r.related&&r.related.length?`<div class="prev">관련 이력\n${r.related.map(x=>`· ${esc(x.project_name)} ${esc(x.id)} (${esc(x.status||'회신 없음')}, ${esc(x.down_text)}) ${esc(x.text.slice(0,120))}`).join('\n')}</div>`:''}
         <div class="cag"><div><label>Compliance Status</label><select data-k="status" ${lk?'disabled':''}><option value="">Open (비움)</option>${P.statuses.map(x=>`<option ${x===r.status?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
           <div><label>코멘트</label><textarea data-k="comment" ${lk?'disabled':''}>${esc(r.comment)}</textarea></div><div><label>편차 · 대안</label><textarea data-k="deviation" ${lk?'disabled':''}>${esc(r.deviation)}</textarea></div></div>

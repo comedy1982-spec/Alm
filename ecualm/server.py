@@ -577,14 +577,12 @@ def _project_handler(root: Path, ws: Workspace, pid: str, auth: Auth, auth_on: b
                                            "X-Convert-Stats": json.dumps(st)})
                 if path == "/api/comply/plan":      # history lookup under the lock, the AI step in a background job
                     b = self._json_body()
-                    pids = [x for x in (b.get("projects") or []) if ws.exists(x) and ws.path(x) != root][:8]
-                    with LOCK:
-                        srcs = [{"id": x, "name": ws.info(x)["name"], "repo": Repo(ws.path(x))} for x in pids]
-                        try:
-                            plan = comply_ai.plan_local(repo, cfg, srcs, bool(b.get("answered", True)))
-                        finally:
-                            for x in srcs:
-                                x["repo"].con.close()
+                    pids = [x for x in dict.fromkeys(b.get("projects") or []) if ws.exists(x) and ws.path(x) != root][:200]
+                    with LOCK:      # earlier projects come from the history index: unchanged ones open no database
+                        srcs = [comply_ai.load_history(ws.root / ".alm" / "history", x, load_config(ws.path(x)).get("project") or x,
+                                                       ws.path(x), cfg) for x in pids]
+                        plan = comply_ai.plan_local(repo, cfg, srcs, bool(b.get("answered", True)))
+                    plan["history"]["cached"] = sum(1 for x in srcs if x.get("cached"))
                     plan["ai_ready"] = assistant.status(cfg)["mode"] == "llm"
                     return self._send(200, {"job": comply_ai.start(cfg, plan, bool(b.get("ai", True)))})
                 if path == "/api/derive/plan":      # decisions under the lock, the AI step in a background job

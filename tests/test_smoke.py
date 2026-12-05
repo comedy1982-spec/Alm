@@ -1107,6 +1107,26 @@ def test_compliance_from_history():
         new = [r for r in P["rows"] if r["match"] == "new"]
         assert all(r["status"] == "" and r["cost"] in ("low", "medium", "high") and "신규" in r["basis"] for r in new)
         assert not any(B.get(i)["attrs"].get("compliance") for i in bid)              # a plan writes nothing
+        # several earlier projects, read through the history index (rebuilt only when a project changed)
+        import shutil
+        A.con.close(); rc = Path(td) / "c"; shutil.copytree(ra, rc)
+        A = Repo(ra); Cc = Repo(rc); cc = load_config(rc)
+        C.set_rows(Cc, cc, [same["source"]["id"]], {"status": "Accept with Comment", "comment": "C 프로젝트 조건"}, "choi"); Cc.commit(); Cc.con.close()
+        idx = Path(td) / "idx"
+        H = lambda: [CA.load_history(idx, "old", "구 프로젝트", ra, cb), CA.load_history(idx, "c", "C 프로젝트", rc, cb)]
+        h1 = H(); h2 = H()
+        assert not any(x["cached"] for x in h1) and all(x["cached"] for x in h2) and (idx / "old.json").exists()
+        assert h2[0]["rows"] and "items" not in h2[0] and all({"fp", "status", "down"} <= set(x) for x in h2[0]["rows"])
+        PM = CA.plan_local(B, cb, h2)
+        assert PM["history"]["projects"] == 2 and PM["history"]["distinct"] < PM["history"]["requirements"]
+        assert PM["summary"]["same"] == S_["same"] and PM["summary"]["conflict"] == 1
+        cf = next(r for r in PM["rows"] if r["id"] == same["id"])
+        assert cf["conflict"] and cf["status"] == "Under Review" and "구 프로젝트" in cf["basis"] and "C 프로젝트" in cf["basis"] and len(cf["others"]) == 1
+        ag = next(r for r in PM["rows"] if r["id"] == dev["id"])
+        assert ag["status"] == "Accept with Deviation" and "같은 회신을 한 프로젝트 2개" in ag["basis"] and not ag["conflict"]
+        Cc = Repo(rc); C.set_rows(Cc, cc, [same["source"]["id"]], {"status": "Accept", "comment": ""}, "choi"); Cc.commit(); Cc.con.close()
+        h3 = H()
+        assert h3[0]["cached"] and not h3[1]["cached"] and CA.plan_local(B, cb, h3)["summary"]["conflict"] == 0
         # the AI step judges changed and new requirements; same ones are not sent
         sent = []
         def fake(cfg, system, messages, **kw):
